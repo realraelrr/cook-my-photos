@@ -1,0 +1,14 @@
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.pytest_cache/
+# Generated review/inventory files and photo artifacts belong outside the repository.
+inventory.json
+review-plan.json
+export-receipt.json
+data.js
+review-feedback.json
+verdicts.json
+thumbs/
+sheets/
