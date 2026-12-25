@@ -2,28 +2,43 @@
 
 **Raw shots in. Good memories out.**
 
-AI photo culling and album curation, built as a portable Agent Skill. Turn hundreds or thousands of ordinary photos into a collection worth revisiting, with the help of your existing vision-capable agent.
+Cook My Photos is an **AI photo culling and album curation Agent Skill**. Turn hundreds or thousands of photos into a highlights collection using your existing vision-capable agent, with personalized selection standards and low-effort visual review.
 
-## When to use it
+## Is it the right skill?
 
-- **Travel and events:** keep the memories that matter, not every frame.
-- **Burst photography:** select the strongest expression or composition from similar shots.
-- **Portfolios:** choose images around your own aesthetic and quality standards.
-- **Photo decluttering:** review redundant or weaker photos and reclaim storage.
+| User's goal | What Cook My Photos does |
+|---|---|
+| Select the best photos from a trip, concert, or event | Keep distinctive memories and stronger compositions, not every detail. |
+| Cull burst photos and near-duplicates | Compare similar frames; choose the representative according to your taste. |
+| Curate a photography portfolio | Apply your own standard for quality, composition, and subject matter. |
+| Declutter a photo folder and reclaim disk space | Review suggested exclusions, correct exceptions, then move approved photos to system Trash. |
 
-## What makes it different?
+## Why choose it?
 
-- **Your taste, remembered.** The agent clarifies your intent and learns reusable selection criteria, instead of imposing a fixed quality score.
-- **Review the exceptions.** Compare stronger and weaker shots side by side, see the actual selection criterion and reason, and accept groups with one action.
-- **You stay in control.** Copy a curated collection or move approved exclusions to the system Trash. No automatic permanent deletion.
-- **Bring your own agent.** No additional AI model, API key, paid service, or image index. The review and processing tools run locally; the host's vision and data policy still apply.
+- **Personalized photo selection:** the agent asks questions to uncover your intent, remembers reusable criteria by purpose, and adapts to each collection.
+- **Human-in-the-loop visual culling:** side-by-side image comparisons with the exact criterion and specific reason; review the uncertain cases first and accept a group in one action.
+- **Actual cleanup, not just a list:** copy a highlights folder or explicitly send reviewed-away photos to Trash. No automatic permanent deletion.
+- **Use the AI agent you already have:** no additional AI model, API key, photo index or paid image-processing service. The local helper provides contact sheets and review; the host's vision and data policy still apply.
 
-Cook My Photos is for subjective photo selection, not pixel editing, exact-byte deduplication, or managing an entire photo library.
+Choose a different tool for pixel editing, byte-exact duplicate detection, or searchable Apple Photos catalogs. Cook My Photos creates a curated collection, not a comprehensive photo manager.
 
-## Try it
+## Use with your agent
 
 Give your agent this repository and ask:
 
-> Cook these photos into a travel highlights album, keeping the memories that matter. Show me the choices I may want to change.
+> Cook my photos into a travel highlights album. Keep the essence, not every detail, and show me the decisions I might want to change.
 
-Requires an agent with vision, filesystem and terminal access. Install the repository as a skill or point the agent to [SKILL.md](SKILL.md) for setup and execution.
+The same skill directory can be installed in existing Agent Skills hosts. Clone the full repository to the skill directory (choose the location for your host):
+
+| Host | Skill location / guide |
+|---|---|
+| Codex / OpenCode | `~/.agents/skills/cook-my-photos` ([Codex](https://learn.chatgpt.com/docs/build-skills), [OpenCode](https://opencode.ai/docs/skills/)) |
+| Claude Code | `~/.claude/skills/cook-my-photos` ([guide](https://code.claude.com/docs/en/skills)) |
+| OpenClaw | Workspace `skills/cook-my-photos` ([guide](https://docs.openclaw.ai/tools/skills)) |
+| Hermes Agent | `~/.hermes/skills/cook-my-photos` ([guide](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/skills.md)) |
+
+These are documented host discovery locations, not claims of full end-to-end testing on every host. Requires host vision, local file/terminal access and Python. Preserve your private `preferences/` on upgrade.
+
+Agent: read [SKILL.md](SKILL.md) for execution. The local helper has 25 synthetic regression tests covering the review, original-resolution inspection, and safe Trash/export decisions (`python -m unittest discover -s tests -v`).
+
+[MIT License](LICENSE).
