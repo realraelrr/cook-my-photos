@@ -33,6 +33,7 @@ The same skill directory can be installed in existing Agent Skills hosts. Clone 
 | Host | Skill location / guide |
 |---|---|
 | Codex / OpenCode | `~/.agents/skills/cook-my-photos` ([Codex](https://learn.chatgpt.com/docs/build-skills), [OpenCode](https://opencode.ai/docs/skills/)) |
+| Google Antigravity (App / CLI / IDE) | `~/.gemini/config/skills/cook-my-photos` ([guide](https://antigravity.google/docs/skills/)) |
 | Claude Code | `~/.claude/skills/cook-my-photos` ([guide](https://code.claude.com/docs/en/skills)) |
 | OpenClaw | Workspace `skills/cook-my-photos` ([guide](https://docs.openclaw.ai/tools/skills)) |
 | Hermes Agent | `~/.hermes/skills/cook-my-photos` ([guide](https://github.com/NousResearch/hermes-agent/blob/main/apps/docs/content/en/user-guide/features/skills.md)) |
