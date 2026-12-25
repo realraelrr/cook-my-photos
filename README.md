@@ -1,5 +1,7 @@
 # Cook My Photos
 
+[English](README.md) · [简体中文](README.zh-CN.md) · [繁體中文](README.zh-TW.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Español](README.es.md)
+
 **Raw shots in. Good memories out.**
 
 Cook My Photos is an **AI photo culling and album curation Agent Skill**. Turn hundreds or thousands of photos into a highlights collection using your existing vision-capable agent, with personalized selection standards and low-effort visual review.
