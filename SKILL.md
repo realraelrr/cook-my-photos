@@ -9,11 +9,15 @@ description: Turn an ordinary folder of photos into a cohesive highlights collec
 
 Selection policy and working procedure are separate. The user owns the policy; the workflow below works with any reasonable selection criteria.
 
-On first use for a collection, explain the proposed standard in plain language. If none was supplied, offer [the default memory-highlights recipe](references/default-criteria.md): memorable distinct moments, stronger alternatives, variety and appropriate image quality. Explicitly invite changes; do not silently impose this recipe.
+Before starting a new collection, read `preferences/last-selection.md` in the actual installed skill directory (resolve any skill symlink). If it exists, briefly summarize the last confirmed criteria and ask whether to reuse them or change anything for this collection. If the user already explicitly chose to reuse or replace the recipe, acknowledge that choice instead of asking again. Only discuss unresolved differences.
+
+On first use, or if no preference is saved, explain the proposed standard in plain language. If none was supplied, offer [the default memory-highlights recipe](references/default-criteria.md): memorable distinct moments, stronger alternatives, variety and appropriate image quality. Explicitly invite changes; do not silently impose this recipe.
 
 Use a short Socratic, grill-me-style conversation: ask one high-value question at a time, explain the trade-off and offer a recommendation. Start with the purpose (what should the collection do?), then clarify only unresolved choices that materially affect selection: desired size/strictness, must-keep subjects or scenes, and whether a unique but technically weak photo is worth retaining. Challenge conflicting goals with concrete examples. Stop once the criteria are actionable; do not repeat questions the user already answered or force a fixed questionnaire. If they explicitly adopt the proposed recipe or provide a sufficient alternative, summarize it and proceed.
 
-Capture the agreed criteria as a short task-specific selection brief in the workspace (e.g. `selection-brief.md`), including user overrides and what constitutes an acceptable set. Share that brief with every worker; refer back to it when reviewing selections. It is the standard for this collection, not a permanent user profile. Keep it separate from the SOP and deterministic scripts.
+After the user confirms the recipe, save or replace `preferences/last-selection.md` with a concise, reusable description of the confirmed standard (purpose, priorities, strictness, trade-offs). Create `preferences/` if necessary. It is private, local state excluded from Git; never put photo paths, personal identities, images, or review decisions in it or publish it. If the user says a change is only for this collection, do not replace their saved general recipe. If the skill directory is not writable, tell the user and proceed with the task brief; do not invent another preference store.
+
+Capture the agreed criteria in a separate task-specific `selection-brief.md` in the workspace, including any collection-specific overrides. Share that snapshot with every worker and use it for selection and review. Resuming the same collection uses its snapshot without re-asking. Later preference changes do not alter a running collection.
 
 ## Workflow
 

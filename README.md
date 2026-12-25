@@ -10,6 +10,8 @@ This is a portable Agent Skill, not a model or photo-management service. A host 
 
 The SOP and the selection policy are independent. When no criteria are supplied, the agent introduces a [default memory-highlights recipe](references/default-criteria.md). It asks targeted questions about unresolved goals and trade-offs, and summarizes your own brief before selecting. A portfolio, a family archive, and an event recap may require very different standards. Each collection gets a task-specific brief; the helper does not rank photos by a prescribed aesthetic score or hard retention quota.
 
+The first confirmed reusable recipe is saved locally in `preferences/last-selection.md` inside the skill directory. On later collections the agent summarizes it and asks whether to reuse it, clarifying only changes. This private folder is Git-ignored and should be preserved when updating the skill. If multiple harnesses share the same installed directory (for example through symlinks), they share the recipe; independently copied installs have separate preferences. An active collection keeps its own selection-brief snapshot.
+
 ## Setup
 
 Python 3.9+, Pillow 10+ and Send2Trash (for OS Trash) are the runtime dependencies. Use an existing Python with Pillow, or set up a virtual environment and install `requirements.txt`. Optionally install `pillow-heif` in that same environment for HEIC/HEIF previews. No RAW decoder is required.
