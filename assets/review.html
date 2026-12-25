@@ -23,7 +23,7 @@
     .layout { display: grid; grid-template-columns: 230px minmax(0, 1fr); height: 100dvh }
     .sidebar { overflow: auto; border-right: 1px solid var(--line); padding: 16px 10px; display: flex; flex-direction: column; gap: 10px }
     .brand { font-size: 20px; font-weight: 700 }
-    .global, .summary, .hint, .count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
+    .global, .summary, .count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums }
     .global strong { display: block; font-size: 22px; color: var(--text) }
     .search { width: 100% }
     .albumlist { display: flex; flex-direction: column; gap: 3px }
@@ -47,9 +47,7 @@
     .stage { min-height: 0; flex: 1; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: 13px; overflow: hidden }
     .scenehead { padding: 11px 15px 8px; border-bottom: 1px solid var(--line); flex-shrink: 0 }
     .scenehead h2 { font-size: 18px; margin: 0; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; overflow-wrap: anywhere }
-    .badge { font-size: 11px; padding: 2px 8px; border-radius: 999px; color: var(--amber); background: #413725; font-weight: 500 }
-    .badge.ok { color: var(--green); background: #263d30 }
-    .badge.low { color: #d2d5db; background: #34363b }
+    .reviewed { color: var(--green); font-size: 11px; font-weight: 500 }
     .reasons { display: flex; flex-wrap: wrap; gap: 5px 14px; margin-top: 6px; max-height: 100px; overflow: auto; font-size: 12px; color: #d2d4d9 }
     .reasons span { display: inline-flex; align-items: baseline; gap: 4px; overflow-wrap: anywhere }
     .criterion-rule { color: var(--text); font-weight: 600 }
@@ -57,31 +55,29 @@
     .stagebody.solo { grid-template-columns: 1fr }
     .shelf { min-width: 0; display: flex; flex-direction: column; padding: 12px; gap: 8px; overflow: visible }
     .shelf + .shelf { border-left: 1px solid var(--line) }
-    .shelf h3 { font-size: 12px; color: var(--muted); margin: 0; font-weight: 600 }
+    .shelf h3 { font-size: 12px; color: var(--decision-text); border-left: 2px solid var(--decision-border); padding-left: 7px; margin: 0; font-weight: 600 }
     .grid { min-width: 0; flex: 1; display: grid; grid-template-columns: repeat(var(--cols), minmax(0, 1fr)); grid-auto-rows: minmax(min-content, 1fr); gap: 10px }
-    .tile { min-width: 0; display: grid; grid-template-rows: auto minmax(100px, 1fr) auto auto; gap: 4px }
-    .image { position: relative; background: #101113; border-radius: 8px; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); cursor: zoom-in }
+    .tile { position: relative; min-width: 0; display: grid; grid-template-rows: minmax(100px, 1fr) auto auto; gap: 4px }
+    .image { position: relative; background: #101113; border-radius: 8px; min-height: 0; overflow: hidden; display: flex; align-items: center; justify-content: center; border: 2px solid var(--decision-border); cursor: zoom-in }
     .image img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain }
-    .decision-head { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; font-size: 11px; font-weight: 600 }
-    .decision { display: inline-block; padding: 2px 6px; border-radius: 4px; line-height: 1.35; font-weight: 600 }
-    [data-state="keep"] .decision { color: var(--green); background: #263d30 }
-    [data-state="exclude"] .decision { color: var(--red); background: #4a2e31 }
-    [data-state="pending"] .decision { color: var(--amber); background: #413725 }
-    .tile[data-state="keep"] .image { border-color: #638c6e }
-    .tile[data-state="exclude"] .image { border-color: #a06c67 }
-    .tile[data-state="pending"] .image { border-color: #aa8d55 }
+    .decision-head { position: absolute; top: 7px; left: 7px; right: 7px; z-index: 1; display: flex; gap: 4px; align-items: flex-start; pointer-events: none }
+    .decision-head button, .decision-head span { pointer-events: auto }
+    .decision { color: var(--decision-text); font-weight: 600 }
+    [data-state="keep"] { --decision-text: var(--green); --decision-border: #638c6e }
+    [data-state="exclude"] { --decision-text: var(--red); --decision-border: #a06c67 }
+    [data-state="pending"] { --decision-text: var(--amber); --decision-border: #aa8d55 }
     .criterion { color: var(--text); font-weight: 600; font-size: 12px; overflow-wrap: anywhere }
     .note { color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
     .tile .note, .tile .criterion { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden }
-    .meta { display: flex; justify-content: space-between; gap: 5px; min-width: 0; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap }
+    .explanation:empty { display: none }
+    .meta { grid-row: 3; display: flex; justify-content: space-between; gap: 5px; min-width: 0; align-items: center; font-size: 11px; color: var(--muted); white-space: nowrap }
     .meta .file { overflow: hidden; text-overflow: ellipsis; flex: 1 }
-    .refchip { color: var(--blue); background: #2b394a; padding: 1px 5px; border-radius: 4px }
+    .refchip { color: var(--blue); background: #15191be6; border: 1px solid #617a99; border-radius: 4px; min-width: 24px; text-align: center; font-weight: 600; line-height: 22px; font-size: 12px }
     .mark { margin-left: auto; flex-shrink: 0; width: 26px; height: 26px; border-radius: 50%; font-size: 20px; line-height: 1; padding: 0; background: #15191be6; border: 1px solid #7b828b; color: #fff; box-shadow: 0 2px 8px #0005 }
     .mark:hover { background: #425d52 }
     .mark.selected { background: #6a9b78; border-color: #acd6b6; color: #101b14 }
-    .tile.marked .image { outline: 2px solid var(--green); outline-offset: 1px }
-    .omitmark.selected { background: #bb8652; border-color: #edc38d; color: #20150a }
-    .tile.omitted .image { outline: 2px solid var(--amber); outline-offset: 1px }
+    .omitmark.selected { background: #b77570; border-color: var(--red); color: #24110f }
+    .mark-symbol { display: grid; place-items: center }
     .placeholder { padding: 15px; text-align: center; color: var(--muted); font-size: 12px }
     .nav { display: flex; align-items: center; gap: 12px; flex-shrink: 0 }
     .nav .count { flex: 1; display: flex; flex-direction: column; gap: 4px }
@@ -109,15 +105,26 @@
     .empty strong { font-size: 22px; color: var(--text) }
     .overlay { position: fixed; inset: 0; z-index: 9; background: #101113; display: flex; flex-direction: column; padding: 16px 22px; gap: 9px }
     .overlay[hidden] { display: none }
-    .overlaytop { display: flex; justify-content: space-between; align-items: center; gap: 10px }
+    .overlaytop { display: flex; justify-content: flex-end }
+    #close { width: 38px; height: 38px; padding: 0; font-size: 25px; line-height: 1 }
     .overlaybody { display: grid; grid-template-columns: 1fr 1fr; flex: 1; min-height: 0; gap: 14px }
     .overlaybody.solo { grid-template-columns: 1fr }
     .big { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; min-height: 0 }
-    .big img { width: 100%; height: 100%; object-fit: contain; flex: 1; min-height: 0 }
-    .big a, .big p { font-size: 12px; margin: 0; text-align: center; overflow-wrap: anywhere }
+    .big img { width: 100%; height: 100%; object-fit: contain; flex: 1; min-height: 0; border: 2px solid var(--decision-border); border-radius: 8px }
+    .big p { font-size: 12px; margin: 0; text-align: center; overflow-wrap: anywhere }
     .big p { color: var(--muted) }
+    .preview-link { display: inline-block; color: var(--blue); font-size: 17px; line-height: 1.2; padding: 3px 5px; margin-left: 3px; text-decoration: none; vertical-align: middle }
+    .preview-link[hidden] { display: none }
     .big .decision { font-size: 14px; align-self: center }
     .big .explanation { text-align: center; max-height: 30%; overflow: auto }
+    @media(min-width:651px) {
+      @supports (grid-template-rows: subgrid) {
+        .overlaybody { grid-template-rows: auto minmax(0, 1fr) auto auto; row-gap: 7px }
+        .big { display: grid; grid-template-rows: subgrid; grid-row: span 4; justify-items: stretch; align-items: stretch }
+        .big .decision { text-align: center }
+        .big .explanation { max-height: 18dvh }
+      }
+    }
     @media(max-width:900px) {
       .layout { grid-template-columns: 175px minmax(0, 1fr) }
       .main { padding: 12px }
@@ -145,7 +152,6 @@
       .overlaybody { grid-template-columns: 1fr; grid-template-rows: repeat(2, minmax(0, 1fr)); gap: 10px }
       .overlaybody.solo { grid-template-rows: 1fr }
       .overlay { padding: 8px }
-      .hint { display: none }
       .cleanup { flex-wrap: wrap; gap: 5px; padding-top: 6px }
       .cleanuptext { flex-basis: 100%; font-size: 11px }
       .send-away { padding: 8px 12px; width: 100% }
@@ -182,7 +188,6 @@
       <footer class="nav">
         <button id="prev" title="Left arrow">← Previous</button>
         <div class="count"><span id="count"></span><div class="progress"><i id="bar"></i></div></div>
-        <span class="hint" id="hint"></span>
         <button id="next" class="primary" title="Right arrow or Space">Accept &amp; next →</button>
       </footer>
       <div id="cleanupHome">
@@ -201,7 +206,7 @@
     </main>
   </div>
   <div id="overlay" class="overlay" hidden role="dialog" aria-modal="true" aria-label="Photo comparison">
-    <div class="overlaytop"><span id="overlayTitle"></span><button id="close">Close · Esc</button></div>
+    <div class="overlaytop"><button id="close" aria-label="Close · Esc" title="Close (Esc)">×</button></div>
     <div id="large" class="overlaybody"></div>
   </div>
   <script src="data.js"></script>
@@ -226,7 +231,6 @@
     let items = albums.flatMap(a => a.items);
     let byId = new Map(items.map(x => [x.id, x]));
     const ranking = {keep: 0, quality: 1, similar: 2, choice: 3, pending: 4};
-    const categoryName = {keep: 'Highlights', quality: 'Quality', similar: 'Similar frames', choice: 'Curatorial choice', pending: 'Pending'};
     const candidate = x => ['choice', 'similar', 'quality'].includes(x.category);
     const omittable = x => x.category === 'keep' || x.category === 'pending';
     const reviewable = x => candidate(x) || x.category === 'pending';
@@ -347,13 +351,11 @@
     function info() {
       const photos = album?.items || [];
       $('title').textContent = album?.name || 'Review';
-      $('summary').replaceChildren(
-        E('span', '', photos.filter(proposedKeep).length + ' proposed highlights'),
-        E('span', '', photos.filter(x => keep.has(x.id)).length + ' rescued'),
-        E('span', '', photos.filter(x => omit.has(x.id)).length + ' omitted'),
-        E('span', '', remaining(album) + ' decisions left')
-      );
-      $('global').replaceChildren(E('strong', '', items.length + ' photos'), E('span', '', albums.length + ' albums · local review'));
+      const rescued = photos.filter(x => keep.has(x.id)).length, omitted = photos.filter(x => omit.has(x.id)).length;
+      $('summary').replaceChildren(E('span', '', photos.filter(proposedKeep).length + ' to keep'));
+      if (rescued) $('summary').append(E('span', '', rescued + ' rescued'));
+      if (omitted) $('summary').append(E('span', '', omitted + ' omitted'));
+      $('global').replaceChildren(E('strong', '', items.length + ' photos'), E('span', '', albums.length + ' albums'));
       refreshCleanup();
       if (!storageOK) $('summary').append(E('span', '', 'Browser cannot save progress; export feedback before closing.'));
     }
@@ -373,7 +375,8 @@
       $('cleanup').hidden = false;
       $('cleaned').textContent = stats.trashedFiles ? '✓ ' + stats.trashedItems + ' sent away · ' + stats.trashedFiles + ' files · ' + formatBytes(stats.trashedBytes) + ' moved to Trash' : '';
       $('cleaned').title = stats.trashedFiles ? stats.trashedBytes.toLocaleString() + ' bytes moved to Trash' : '';
-      $('trashInfo').textContent = (ready.length ? files + ' files · ' + bytes.toLocaleString() + ' bytes. ' : '') + 'System Trash · Space reclaimed after emptying.';
+      $('trashInfo').textContent = (ready.length ? files + ' files · ' : '') + 'System Trash · Space reclaimed after emptying.';
+      $('trashInfo').title = ready.length ? bytes.toLocaleString() + ' bytes' : '';
       $('trash').textContent = busy ? 'Moving to Trash…' : ready.length ? 'Move ' + ready.length + ' to Trash · ' + formatBytes(bytes) : 'Nothing to move';
       $('trash').disabled = busy || halted || !ready.length;
       refreshSaveStatus();
@@ -527,14 +530,16 @@
     function setDecision(container, photo) {
       const [state, label] = decision(photo);
       container.dataset.state = state;
-      container.querySelector('.decision').textContent = label;
+      container.setAttribute('aria-label', photo.name + ': ' + label);
+      const caption = container.querySelector('.decision');
+      if (caption) caption.textContent = label === 'Suggested exclusion' ? 'Exclude' : label;
     }
     function notes(x) {
       return [...new Set([x.reason, x.pending_reason].filter(Boolean))].join(' · ');
     }
-    function explanation(x, full) {
+    function explanation(x, full, showCriterion = true) {
       const content = E('div', 'explanation');
-      if (x.criterion) {
+      if (x.criterion && showCriterion) {
         const rule = data.brief.criteria[x.criterion];
         const name = E('div', 'criterion', full ? x.criterion + ' — ' + rule : x.criterion);
         name.title = rule;
@@ -551,25 +556,33 @@
 
     function overlay(x, ref) {
       lastFocus = document.activeElement;
-      $('overlayTitle').textContent = x.name;
+      $('overlay').setAttribute('aria-label', 'Photo comparison: ' + x.name);
       $('large').replaceChildren();
       const list = ref && ref.id !== x.id ? [ref, x] : [x];
       $('large').classList.toggle('solo', list.length === 1);
       for (const photo of list) {
         const pane = E('div', 'big');
+        pane.setAttribute('role', 'group');
         const caption = E('p', '', members(photo).length > 1 ? members(photo).join(' · ') : photo.name);
         const status = E('span', '', ' · Reduced preview');
         caption.append(status);
-        pane.append(E('span', 'decision'), image(photo, true, status), caption, explanation(photo, true));
-        setDecision(pane, photo);
-        const preview = localURL(photo.preview);
-        if (preview) {
-          const link = E('a', '', 'Open preview separately');
+        const rendered = image(photo, true, status), preview = localURL(photo.preview);
+        if (preview && rendered.tagName === 'IMG') {
+          const link = E('a', 'preview-link', '↗');
           link.href = preview;
           link.target = '_blank';
           link.rel = 'noopener noreferrer';
-          pane.append(link);
+          link.title = 'Open original-size preview';
+          link.setAttribute('aria-label', link.title + ': ' + photo.name);
+          // Only a successfully loaded full preview offers native browser zoom.
+          const sync = () => { link.hidden = !(rendered.complete && rendered.naturalWidth && rendered.src === preview); };
+          rendered.addEventListener('load', sync);
+          rendered.addEventListener('error', () => { link.hidden = true; });
+          sync();
+          caption.append(link);
         }
+        pane.append(E('span', 'decision'), rendered, caption, explanation(photo, true));
+        setDecision(pane, photo);
         $('large').append(pane);
       }
       $('overlay').hidden = false;
@@ -586,18 +599,20 @@
       const excluding = omittable(x), set = excluding ? omit : keep;
       if (set.has(x.id)) set.delete(x.id); else set.add(x.id);
       const selected = set.has(x.id);
-      tile.classList.toggle(excluding ? 'omitted' : 'marked', selected);
       button.classList.toggle('selected', selected);
-      button.textContent = selected ? '✓' : excluding ? '−' : '+';
+      button.textContent = markGlyph(excluding, selected);
       button.setAttribute('aria-pressed', String(selected));
       setDecision(tile, x);
       saveFeedback();
       info();
     }
-    function tile(x, {ref, number, refnumber, canMark = false} = {}) {
+    const markGlyph = (excluding, selected) => excluding ? selected ? '×' : '−' : selected ? '♥' : '♡';
+
+    function tile(x, {ref, number, refnumber, canMark = false, showCriterion = false, showReviewed = false} = {}) {
       const excluding = omittable(x);
       const marked = excluding ? omit.has(x.id) : keep.has(x.id);
-      const card = E('div', 'tile' + (marked ? excluding ? ' omitted' : ' marked' : ''));
+      const card = E('div', 'tile');
+      card.setAttribute('role', 'group');
       const pic = E('div', 'image');
       pic.tabIndex = 0;
       pic.setAttribute('role', 'button');
@@ -612,29 +627,40 @@
       };
       pic.append(image(x));
       const head = E('div', 'decision-head');
-      head.append(E('span', 'decision'));
-      if (number) head.append(E('span', 'refchip', 'Reference ' + number));
-      if (refnumber) head.append(E('span', 'refchip', 'Compare ' + refnumber));
-      card.append(head, pic);
+      if (number || refnumber) {
+        const chip = E('span', 'refchip', number || refnumber);
+        chip.title = number ? 'Reference ' + number : 'Compare with ' + refnumber;
+        chip.setAttribute('role', 'img');
+        chip.setAttribute('aria-label', chip.title);
+        head.append(chip);
+      }
       setDecision(card, x);
       const meta = E('div', 'meta');
       if (members(x).length > 1) meta.append(E('span', '', members(x).length + ' files'));
       const file = E('span', 'file', x.name);
       file.title = members(x).length ? members(x).join('\n') : x.name;
       meta.append(file);
-      card.append(explanation(x, false), meta);
+      if (showReviewed) meta.append(E('span', '', 'Reviewed'));
       if (canMark) {
-        const button = E('button', 'mark' + (excluding ? ' omitmark' : '') + (marked ? ' selected' : ''), marked ? '✓' : excluding ? '−' : '+');
+        const button = E('button', 'mark' + (excluding ? ' omitmark' : '') + (marked ? ' selected' : ''), markGlyph(excluding, marked));
         button.setAttribute('aria-pressed', String(marked));
         button.setAttribute('aria-label', (excluding ? 'Omit from highlights: ' : 'Keep in highlights: ') + x.name);
         button.title = excluding ? 'Omit from highlights' : 'Keep in highlights';
         button.onclick = () => markTile(x, card, button);
         head.append(button);
+      } else if (marked) {
+        const symbol = E('span', 'mark omitmark selected mark-symbol', '×');
+        symbol.title = 'You omitted · suggested keep';
+        symbol.setAttribute('role', 'img');
+        symbol.setAttribute('aria-label', symbol.title);
+        head.append(symbol);
       }
+      card.append(pic, explanation(x, false, showCriterion), meta, head);
       return card;
     }
-    function shelf(title, photos, side, make) {
+    function shelf(title, photos, side, state, make) {
       const box = E('div', 'shelf');
+      box.dataset.state = state;
       box.append(E('h3', '', title));
       const n = photos.length, cols = side === 'left' ? n <= 2 ? 1 : n <= 6 ? 2 : 3 : n <= 1 ? 1 : n <= 4 ? 2 : n <= 9 ? 3 : 4;
       const grid = E('div', 'grid');
@@ -655,7 +681,6 @@
       const last = pos === n - 1;
       $('next').textContent = !group ? 'Done ✓' : mode === 'keep' ? (last ? 'Finish view ✓' : 'Next group →') :
         last ? (groups.slice(0, pos).some(g => !done(g)) ? 'Accept & review rest →' : 'Accept & finish ✓') : 'Accept & next →';
-      $('hint').textContent = !group ? 'Click photo to inspect' : omittable(group.items[0]) ? '− Omit from highlights' : '+ Rescue a photo';
     }
 
     function render() {
@@ -667,7 +692,6 @@
         const box = E('div', 'empty' + (complete ? ' complete' : ''));
         box.append(E('strong', '', complete ? 'Your review is complete' : groups.length ? 'View complete' : 'Nothing in this view'));
         if (complete) {
-          box.append(E('span', '', eligible().length ? 'Ready to make room for your favorites.' : 'Your highlights are ready.'));
           box.append($('cleanup'));
         } else box.append(E('span', '', trashEnabled ? 'Choose another album to keep reviewing.' : 'Originals are unchanged. Choose another album or export feedback.'));
         stage.append(box);
@@ -675,11 +699,9 @@
         return;
       }
       const pending = group.items[0].category === 'pending', highlights = mode === 'keep';
-      const categories = [...new Set(group.items.map(x => x.category))];
-      const top = categories.reduce((a, b) => ranking[a] >= ranking[b] ? a : b);
       const header = E('header', 'scenehead'), h = E('h2', '', group.scene + (group.part ? ' · ' + group.part : ''));
-      h.append(E('span', 'badge' + (highlights ? ' ok' : group.score < 3 ? ' low' : ''), categoryName[top]));
-      if (done(group) && !highlights) h.append(E('span', 'badge ok', 'Reviewed'));
+      const groupReviewed = done(group);
+      if (groupReviewed && !highlights) h.append(E('span', 'reviewed', '✓ Reviewed'));
       header.append(h);
 
       const criteria = [...new Set(group.items.map(x => x.criterion).filter(Boolean))];
@@ -694,12 +716,14 @@
       }
       stage.append(header);
       const body = E('div', 'stagebody' + (!group.refs.length ? ' solo' : ''));
-      const refno = new Map(group.refs.map((r, i) => [r.id, String.fromCharCode(65 + i)]));
-      if (group.refs.length) body.append(shelf('Comparison references', group.refs, 'left', x => tile(x, {number: refno.get(x.id)})));
-      body.append(shelf(highlights ? 'Suggested highlights' : pending ? 'Pending photos' : 'Suggested exclusions', group.items, 'right', x => tile(x, {
+      const refno = new Map(group.refs.length > 1 ? group.refs.map((r, i) => [r.id, String.fromCharCode(65 + i)]) : []);
+      if (group.refs.length) body.append(shelf('Suggested keep', group.refs, 'left', 'keep', x => tile(x, {number: refno.get(x.id)})));
+      body.append(shelf(highlights ? 'Suggested keep' : pending ? 'Pending · keep' : 'Suggested exclusions', group.items, 'right', highlights ? 'keep' : pending ? 'pending' : 'exclude', x => tile(x, {
         ref: group.refs.find(r => r.id === x.reference),
         refnumber: refno.get(x.reference),
         canMark: true,
+        showCriterion: criteria.length > 1,
+        showReviewed: !highlights && !groupReviewed && reviewed.has(x.id),
       })));
       stage.append(body);
       nav();
