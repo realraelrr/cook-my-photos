@@ -319,45 +319,71 @@ def load_inventory(work, inv=None, allow_empty=False):
     return root, inv, by_id
 
 
-def validate_verdicts(by_id, verdicts):
+def validate_brief(brief):
+    if not isinstance(brief, dict) or set(brief) != {"purpose", "criteria", "strictness", "tradeoffs"}:
+        raise ValueError("Selection brief must have purpose, criteria, strictness, tradeoffs")
+    def nonempty(value):
+        return isinstance(value, str) and bool(value.strip())
+    criteria = brief["criteria"]
+    if (not all(nonempty(brief[k]) for k in ("purpose", "strictness", "tradeoffs"))
+            or not isinstance(criteria, dict) or not criteria
+            or any(not nonempty(name) or name != name.strip() or not nonempty(rule)
+                   for name, rule in criteria.items())):
+        raise ValueError("Selection brief requires named, nonempty criteria and collection policy")
+    return brief
+
+
+def validate_verdicts(by_id, verdicts, brief, *, require_similarity_reference=True):
     if not isinstance(verdicts, list):
         raise ValueError("Verdicts must be a JSON array")
     clean = {}
     for entry in verdicts:
-        if not isinstance(entry, dict) or set(entry) != {"id", "group", "category", "reason", "reference"}:
-            raise ValueError("Each verdict must have id, group, category, reason, reference")
+        if not isinstance(entry, dict) or set(entry) != {"id", "group", "category", "criterion", "reason", "reference"}:
+            raise ValueError("Each verdict must have id, group, category, criterion, reason, reference")
         identifier = entry["id"]
         if not isinstance(identifier, str) or identifier not in by_id:
             raise ValueError(f"Unknown verdict ID: {identifier!r}")
         if identifier in clean:
             raise ValueError(f"Duplicate verdict: {identifier}")
-        group, cat, reason, ref = (entry[k] for k in ("group", "category", "reason", "reference"))
+        group, cat, criterion, reason, ref = (entry[k] for k in ("group", "category", "criterion", "reason", "reference"))
         if (not isinstance(group, str) or not group.strip()
                 or not isinstance(cat, str) or cat not in CATEGORIES
-                or not isinstance(reason, str) or not reason.strip()
+                or (reason is not None and (not isinstance(reason, str) or not reason.strip()))
                 or (ref is not None and not isinstance(ref, str))):
             raise ValueError(f"Invalid verdict fields: {identifier}")
+        if cat in CANDIDATES:
+            if not isinstance(criterion, str) or criterion not in brief["criteria"]:
+                raise ValueError(f"Candidate must name a confirmed selection criterion: {identifier}")
+            if cat == "similar" and ref is None and require_similarity_reference:
+                raise ValueError(f"Similar verdict requires a genuine keep reference: {identifier}")
+            if (cat in {"similar", "quality"} or ref is not None) and reason is None:
+                raise ValueError(f"Visual flaw or comparison requires a specific reason: {identifier}")
+        elif criterion is not None:
+            raise ValueError(f"Keep/pending verdict requires null exclusion criterion: {identifier}")
+        if cat == "pending" and not (reason or by_id[identifier]["pending_reason"]):
+            raise ValueError(f"Pending verdict requires an explanation: {identifier}")
         if by_id[identifier]["pending_reason"] and cat != "pending":
             raise ValueError(f"Unavailable/ambiguous photo must be pending: {identifier}")
         if ref is not None and (cat not in CANDIDATES or ref == identifier):
             raise ValueError(f"Only a candidate may reference a different keep item: {identifier}")
-        clean[identifier] = {**entry, "group": group.strip(), "reason": reason.strip()}
+        clean[identifier] = {**entry, "group": group.strip(), "reason": reason.strip() if reason else None}
     missing = set(by_id) - set(clean)
     if missing:
         raise ValueError(f"Missing {len(missing)} verdict(s): {', '.join(sorted(missing)[:5])}")
     for identifier, entry in clean.items():
         ref = entry["reference"]
         if ref is not None and (ref not in clean or clean[ref]["category"] != "keep"
-                                or by_id[ref]["album"] != by_id[identifier]["album"]):
-            raise ValueError(f"Reference must identify a keep photo in the same album: {identifier}")
+                                or by_id[ref]["album"] != by_id[identifier]["album"]
+                                or clean[ref]["group"] != entry["group"]):
+            raise ValueError(f"Reference must identify a keep photo in the same album and comparison group: {identifier}")
     return clean
 
 
-def plan_hash(inv, verdicts):
-    return digest({"inventory": inv, "verdicts": sorted(verdicts, key=lambda v: v["id"])})
+def plan_hash(inv, verdicts, brief):
+    return digest({"inventory": inv, "brief": brief, "verdicts": sorted(verdicts, key=lambda v: v["id"])})
 
 
-def review_data(work, root, inv, by_id, verdicts, run_id, token=None):
+def review_data(work, root, inv, by_id, verdicts, brief, run_id, token=None):
     albums = defaultdict(list)
     for identifier, item in by_id.items():
         v = verdicts[identifier]
@@ -373,11 +399,11 @@ def review_data(work, root, inv, by_id, verdicts, run_id, token=None):
         albums[item["album"]].append({"id": identifier,
                                       "name": Path(item["name"]).name,
                                       "category": v["category"], "group": v["group"],
-                                      "reason": v["reason"], "reference": v["reference"],
+                                      "criterion": v["criterion"], "reason": v["reason"], "reference": v["reference"],
                                       "thumb": thumb, "preview": preview,
                                       "size": item["size"], "pending_reason": item["pending_reason"],
                                       "files": [r["path"] for r in item["files"]]})
-    return {"runId": run_id, "albums": [
+    return {"runId": run_id, "brief": brief, "albums": [
         {"id": digest(a)[:12], "name": root.name if a == "." else a, "items": members}
         for a, members in sorted(albums.items())]}
 
@@ -401,11 +427,9 @@ def save_plan(work, plan):
 
 def load_plan(work):
     plan = read_json(work / "review-plan.json")
-    if "inventory" not in plan:  # existing copy-only workspace
-        inv = read_json(work / "inventory.json")
-        plan = {**plan, "inventory": inv, "stats": empty_stats(), "feedback": empty_feedback()}
-    if plan["runId"] != plan_hash(plan["inventory"], plan["verdicts"]):
-        raise ValueError("Review plan does not match its inventory and verdicts")
+    brief = validate_brief(plan.get("brief"))
+    if plan["runId"] != plan_hash(plan["inventory"], plan["verdicts"], brief):
+        raise ValueError("Review plan does not match its inventory, verdicts and selection brief")
     return plan
 
 
@@ -413,7 +437,7 @@ def validated_plan(work, plan):
     if plan.get("inFlight"):
         raise ValueError("An approved Trash action was interrupted; reopen the local reviewer")
     root, inv, by_id = load_inventory(work, plan["inventory"], allow_empty=True)
-    verdicts = validate_verdicts(by_id, plan["verdicts"])
+    verdicts = validate_verdicts(by_id, plan["verdicts"], plan["brief"], require_similarity_reference=False)
     return root, inv, by_id, verdicts
 
 
@@ -452,7 +476,7 @@ def refresh_mirrors(work, plan, rebuild=False):
             if folder.exists():
                 shutil.rmtree(folder)
         draw_sheets(work, inv["items"], changed)
-    data = review_data(work, root, inv, by_id, verdicts, plan["runId"])
+    data = review_data(work, root, inv, by_id, verdicts, plan["brief"], plan["runId"])
     data.update(stats=plan["stats"], feedback=plan["feedback"], warning=review_warning(plan))
     write_json(work / "inventory.json", inv)
     write_text(work / "index.html", TEMPLATE.read_text(encoding="utf-8"))
@@ -466,12 +490,13 @@ def review(work, verdict_path):
         root, inv, by_id, _ = validated_plan(work, old)
     else:
         root, inv, by_id = load_inventory(work)
-    verdicts = validate_verdicts(by_id, read_json(verdict_path))
+    brief = validate_brief(read_json(work / "selection-brief.json"))
+    verdicts = validate_verdicts(by_id, read_json(verdict_path), brief)
     canonical = sorted(verdicts.values(), key=lambda v: v["id"])
-    run_id = plan_hash(inv, canonical)
+    run_id = plan_hash(inv, canonical, brief)
     # Validate previews before changing the canonical plan.
-    review_data(work, root, inv, by_id, verdicts, run_id)
-    plan = {"runId": run_id, "inventory": inv, "verdicts": canonical,
+    review_data(work, root, inv, by_id, verdicts, brief, run_id)
+    plan = {"runId": run_id, "inventory": inv, "brief": brief, "verdicts": canonical,
             "stats": old["stats"] if old else empty_stats(),
             "unconfirmedFiles": old.get("unconfirmedFiles", 0) if old else 0,
             "feedback": old["feedback"] if old and run_id == old["runId"] else empty_feedback()}
@@ -506,7 +531,7 @@ def export(work, feedback_path, dest, accept_unreviewed):
     run_id = plan["runId"]
     feedback = read_json(feedback_path)
     if not isinstance(feedback, dict) or feedback.get("runId") != run_id:
-        raise ValueError("Feedback does not match the current inventory and verdicts")
+        raise ValueError("Feedback does not match the current inventory, verdicts and selection brief")
     reviewed, keep, omit, unreviewed, rejected = decision_sets(by_id, verdicts, feedback)
     if accept_unreviewed:
         rejected |= unreviewed
@@ -626,11 +651,27 @@ def subtract_trashed(work, plan, failed, verified):
                       "size": sum(r["stat"]["size"] for r in remaining),
                       "thumbnail": None, "preview": None, "pending_reason": note})
         verdicts.append({"id": new_id, "group": v["group"], "category": "pending",
-                         "reason": note, "reference": None})
-    verdicts = sorted(({**v, "reference": None} if v["reference"] in removed_ids else v
-                       for v in verdicts), key=lambda v: v["id"])
+                         "criterion": None, "reason": None, "reference": None})
+    # A comparison cannot remain an unresolved exclusion recommendation without
+    # its anchor. Preserve reviewed decisions and explicit rescues; otherwise
+    # keep the dependent photo pending until the user makes a fresh choice.
+    resolved = set(plan["feedback"]["reviewed"]) | set(plan["feedback"]["keep"])
+    for v in verdicts:
+        if v["reference"] not in removed_ids:
+            continue
+        v["reference"] = None
+        earlier = v["reason"]
+        if v["id"] in resolved:
+            v["reason"] = f"Comparison reference no longer available. Earlier observation: {earlier}"
+        else:
+            v["reason"] = (f"Comparison reference no longer available; needs review. "
+                           f"Earlier observation: {earlier}")
+            v["category"] = "pending"
+            v["criterion"] = None
+    verdicts.sort(key=lambda v: v["id"])
     inv = {**inv, "items": items, "sheets": sheet_layout(items)}
-    plan = {"inventory": inv, "verdicts": verdicts, "runId": plan_hash(inv, verdicts),
+    plan = {"inventory": inv, "brief": plan["brief"], "verdicts": verdicts,
+            "runId": plan_hash(inv, verdicts, plan["brief"]),
             "stats": {k: plan["stats"][k] + delta[k] for k in delta},
             "unconfirmedFiles": unconfirmed,
             "feedback": {k: sorted(set(values) - removed_ids)
@@ -702,7 +743,7 @@ def save_feedback(work, plan, payload):
             or payload["runId"] != plan["runId"]):
         raise ValueError("Feedback does not match the current review; reload")
     by_id = {i["id"]: i for i in plan["inventory"]["items"]}
-    verdicts = validate_verdicts(by_id, plan["verdicts"])
+    verdicts = validate_verdicts(by_id, plan["verdicts"], plan["brief"], require_similarity_reference=False)
     reviewed, keep, omit, _, _ = decision_sets(by_id, verdicts, payload)
     plan = {**plan, "feedback": {"reviewed": sorted(reviewed), "keep": sorted(keep), "omit": sorted(omit)}}
     save_plan(work, plan)
@@ -711,7 +752,7 @@ def save_feedback(work, plan, payload):
 
 def active_data(work, plan, token):
     root, inv, by_id, verdicts = validated_plan(work, plan)
-    data = review_data(work, root, inv, by_id, verdicts, plan["runId"], token)
+    data = review_data(work, root, inv, by_id, verdicts, plan["brief"], plan["runId"], token)
     data.update(trashEnabled=True, csrfToken=token, stats=plan["stats"],
                 feedback=plan["feedback"], warning=review_warning(plan))
     return data

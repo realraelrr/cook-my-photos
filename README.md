@@ -10,7 +10,7 @@ This is a portable Agent Skill, not a model or photo-management service. A host 
 
 The SOP and the selection policy are independent. When no criteria are supplied, the agent introduces a [default memory-highlights recipe](references/default-criteria.md). The agent probes vague or conflicting goals with concrete trade-offs and recommendations before full-scale selection, using a small representative group when that helps clarify taste. It confirms the resulting selection brief with you rather than optimizing for the fewest questions. A portfolio, a family archive, and an event recap may require very different standards. Each collection gets a task-specific brief; the helper does not rank photos by a prescribed aesthetic score or hard retention quota.
 
-Reusable, confirmed recipes live as named Markdown files in `preferences/`, such as `travel-highlights.md` or `portfolio-print.md`. Each has the same four sections: Purpose, Priorities, Selection strictness, and Trade-offs. On a new collection, the agent finds a relevant recipe and proposes reusing it. One-off changes stay in the collection brief; a confirmed lasting change updates that recipe; a distinct recurring purpose can get its own recipe. No index or database is required. This private folder is Git-ignored and should be preserved when updating the skill. Harnesses sharing the same installed directory share the recipes; independently copied installs have separate preferences. An active collection keeps its own selection-brief snapshot.
+Reusable, confirmed recipes live as named Markdown files in `preferences/`, such as `travel-highlights.md` or `portfolio-print.md`. Each has the same four sections: Purpose, Priorities, Selection strictness, and Trade-offs. On a new collection, the agent finds a relevant recipe and proposes reusing it. One-off changes stay in the collection brief; a confirmed lasting change updates that recipe; a distinct recurring purpose can get its own recipe. No index or database is required. This private folder is Git-ignored and should be preserved when updating the skill. Harnesses sharing the same installed directory share the recipes; independently copied installs have separate preferences. An active collection keeps its own named-criteria selection-brief snapshot.
 
 ## Setup
 
@@ -26,6 +26,7 @@ Run the following using absolute paths or from this skill directory:
 
 ```sh
 python scripts/curate.py prepare /path/to/photos /path/to/new-workdir
+# Save the confirmed selection-brief.json in the workdir.
 # Read the generated inventory/contact sheets visually; write verdicts.json.
 python scripts/curate.py review /path/to/new-workdir /path/to/verdicts.json
 python scripts/curate.py serve /path/to/new-workdir
@@ -38,6 +39,25 @@ Source, workspace and destination must be disjoint folders; put generated artifa
 
 Contact sheets are grouped by original containing folder and sorted by EXIF camera time when available, otherwise file modification time. The inventory identifies the time basis. Same-folder/stem unambiguous RAW+JPEG pairs share one photo-item verdict and are copied together. Other recognized still-image formats are decoded if supported by Pillow. RAW-only, ambiguous same-stem pairs, multi-frame and unreadable images stay pending; non-photo files, symlinks, hidden entries, photo-library/application packages and non-portable backslash paths are explicitly reported in the skipped list rather than traversed. This is not byte-level deduplication.
 
+## Selection brief
+
+After preparation, save the **confirmed collection policy** as `WORKDIR/selection-brief.json`. This is the single task snapshot for all workers and the reviewer (not a new reusable preference):
+
+```json
+{
+  "purpose": "Trip highlights, not an exhaustive archive",
+  "criteria": {
+    "Distinct memory": "Select distinct moments and viewpoints that contribute to the trip story",
+    "Stronger representative": "For repeated viewpoints, choose the better expression, gesture or composition",
+    "Usable quality": "Exclude visual flaws that undermine the intended memory, unless the moment is irreplaceable"
+  },
+  "strictness": "Decisive; no hard count target",
+  "tradeoffs": "Keep an imperfect but irreplaceable moment rather than only technically excellent repeats"
+}
+```
+
+These are example criteria, not a fixed list. Use descriptive criterion names in the user's language and the actual standards they confirmed. Include the collection-specific strictness and trade-offs. The review plan saves this exact brief and binds feedback to it along with the inventory and verdicts.
+
 ## Verdicts
 
 `inventory.json` contains `items`, each with an ID, original paths and sizes, album, thumbnail, time basis and possible pending reason. Its `sheets` enumerate the relative contact-sheet paths and exact tile IDs.
@@ -46,8 +66,8 @@ Write one verdict for **every** item, once, in a JSON array:
 
 ```json
 [
-  {"id":"P0123456789ab","group":"Market arrival","category":"keep","reason":"Distinctive atmosphere and clear subjects","reference":null},
-  {"id":"Pabcdef012345","group":"Market arrival","category":"similar","reason":"Same viewpoint, less engaging gesture","reference":"P0123456789ab"}
+  {"id":"P0123456789ab","group":"Market arrival","category":"keep","criterion":null,"reason":null,"reference":null},
+  {"id":"Pabcdef012345","group":"Market arrival","category":"similar","criterion":"Stronger representative","reason":"Same viewpoint; subject looks away instead of toward the camera","reference":"P0123456789ab"}
 ]
 ```
 
@@ -59,11 +79,13 @@ Use the actual IDs and group names appropriate to the collection. Categories:
 - `quality`: meaningful visual flaw.
 - `pending`: uncertain or unassessable; preserved by default. Any inventory item with a pending reason must be pending. Categories record recommendations under the agreed brief, not universal quality scores.
 
-A candidate's reference can be a keep ID from the same album, or `null` if no honest comparison exists. Keep and pending items use `null`. Review rejects missing, duplicate or invented IDs and invalid references; it cannot prove visual judgment was good.
+Every exclusion candidate (`choice`, `similar`, `quality`) must set `criterion` to the exact name of one applicable criterion from the confirmed brief. Keep and pending items set `criterion` to `null`. `reason` is a concise, concrete observation when the criterion alone is insufficient; it is required for `similar`, `quality`, a referenced comparison, and uncertainty without an inventory pending reason. Otherwise use `null`, not a repeated category or criterion. A category is only a review-order/filter classification, never a substitute for the actual criterion.
+
+A new `similar` verdict requires a genuine keep reference. Reference a keep ID only for a real visual alternative and give both photos the same comparison group within their album. For independent decisions use `null` (e.g. an independently weak composition or unusable frame). Keep and pending items have no reference. Review rejects missing, duplicate or invented IDs, undeclared criteria and references outside the comparison group. The agent must still verify visual relevance and the accuracy of specific reasons; the helper cannot judge photos.
 
 ## Review and export
 
-The local review page groups comparison photos, prioritizes pending and subjective decisions, and defaults to the suggested selection. Advancing a group marks it reviewed; choosing exceptions rescues candidates or excludes suggested highlights/pending items from the new selection. The downloaded JSON binds to the exact reviewed plan:
+The local review page groups comparison photos, prioritizes pending and subjective decisions, and defaults to the suggested selection. It shows each applicable criterion and the photo-specific reason, if needed. Each photo is explicitly labeled with its current recommendation or exception, in both the group and enlarged inspection. Unpaired candidates appear in separate groups without an arbitrary kept anchor. The read-only Selection brief discloses the confirmed policy without obscuring routine group review. Advancing a group marks it reviewed; choosing exceptions rescues candidates or excludes suggested highlights/pending items from the new selection. The downloaded JSON binds to the exact reviewed plan:
 
 ```json
 {"runId":"generated-plan-hash","reviewed":["Pabcdef012345"],"keep":[],"omit":[]}
@@ -74,6 +96,8 @@ Export applies the reviewed decisions and explicit exceptions. Unreviewed candid
 ### Optional source cleanup
 
 The local reviewer's Trash button sends only reviewed-away candidates (not rescued) and explicitly omitted highlights/pending items to OS Trash. Next accepts a group for review, not for immediate removal. The explicit Trash click applies the currently displayed eligible count; unreviewed photos stay. Both members of an approved RAW/JPEG pair move together when possible. If one move fails, the remaining member stays pending and the reviewer reports the incomplete action. The service checks the active plan and source file identities again before moving; failures are not silently ignored. An interrupted approved action is reconciled when the server starts again. Only confirmed Trash moves count toward the total; unconfirmed missing files remain an aggregate warning.
+
+If a comparison reference is removed, unresolved dependent candidates become pending and are retained; the agent’s earlier observation remains visible with a missing-reference notice. Existing reviewed decisions and explicit rescues are preserved, with the missing reference noted rather than showing a fabricated substitute.
 
 Successful items are pruned from the active review and its cached previews; cumulative count and bytes refer to originals moved to Trash, not necessarily freed disk space. Restore files with the operating system if needed. The helper neither permanently deletes files nor empties Trash. The service binds only to 127.0.0.1 on a temporary port, validates requests against the local review session and serves only current review assets. Use one reviewer tab at a time: opening or reloading the reviewer grants the new tab write access and invalidates previous tabs; reload a stale tab to continue. Stop the service with Ctrl+C. The generated `index.html` can still be opened directly for copy-only review, but cannot move originals. If new photos are added or restored to source, prepare a fresh workspace.
 

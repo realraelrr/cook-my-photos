@@ -16,6 +16,7 @@ sheets/
 .trash-confirmed
 
 selection-brief.md
+selection-brief.json
 
 # Private local selection preferences (never publish)
 /preferences/

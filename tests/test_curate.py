@@ -19,6 +19,15 @@ SPEC = importlib.util.spec_from_file_location("curate", CLI)
 curate = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(curate)
 
+BRIEF = {
+    "purpose": "Synthetic trip highlights",
+    "criteria": {"Distinct memory": "Select distinct viewpoints",
+                 "Stronger representative": "Choose the best gesture in repeats",
+                 "Usable quality": "Exclude irrecoverably blurred photos"},
+    "strictness": "Decisive",
+    "tradeoffs": "Preserve irreplaceable photos",
+}
+
 
 class CuratorCLI(unittest.TestCase):
     def setUp(self):
@@ -75,6 +84,7 @@ class CuratorCLI(unittest.TestCase):
         self.byname = {i["name"]: i for i in self.inv["items"]}
         self.assertEqual(len(self.inv["items"]), 6)
         self.ids = {name: item["id"] for name, item in self.byname.items()}
+        (self.work / "selection-brief.json").write_text(json.dumps(BRIEF))
         verdicts = []
         for item in self.inv["items"]:
             name = item["name"]
@@ -83,7 +93,8 @@ class CuratorCLI(unittest.TestCase):
                         "choice" if name == "trip/other.png" else "keep")
             ref = self.ids["trip/strong.jpg"] if category == "similar" else None
             verdicts.append({"id": item["id"], "group": "scene", "category": category,
-                             "reason": "Synthetic test verdict", "reference": ref})
+                             "criterion": {"similar": "Stronger representative", "choice": "Distinct memory"}.get(category),
+                             "reason": "Less engaging gesture" if ref else None, "reference": ref})
         self.verdicts = verdicts
         self.verdict_file = self.work / "verdicts.json"
         self.verdict_file.write_text(json.dumps(verdicts))
@@ -97,8 +108,13 @@ class CuratorCLI(unittest.TestCase):
         data = (self.work / "data.js").read_text()
         ui = json.loads(data.removeprefix("window.REVIEW_DATA = ").removesuffix(";\n"))
         self.assertEqual(ui["runId"], self.plan["runId"])
+        self.assertEqual(ui["brief"], BRIEF)
+        self.assertEqual(self.plan["brief"], BRIEF)
         records = {i["id"]: i for a in ui["albums"] for i in a["items"]}
         self.assertEqual(len(records), 6)
+        self.assertEqual(records[self.ids["trip/variant.JPG"]]["criterion"], "Stronger representative")
+        self.assertEqual(records[self.ids["trip/variant.JPG"]]["reason"], "Less engaging gesture")
+        self.assertIsNone(records[self.ids["trip/other.png"]]["reason"])
         self.assertEqual(records[self.ids["trip/strong.jpg"]]["files"],
                          ["trip/strong.jpg", "trip/strong.RAF"])
         self.assertTrue(records[self.ids["trip/rawonly.RAF"]]["pending_reason"])
@@ -144,6 +160,20 @@ class CuratorCLI(unittest.TestCase):
              for v in self.verdicts],
             [{**v, "reference": self.ids["trip/rawonly.RAF"]} if v["category"] == "similar" else v
              for v in self.verdicts],
+            [{**v, "reference": None} if v["category"] == "similar" else v
+             for v in self.verdicts],
+            [{**v, "group": "Unrelated moment"} if v["category"] == "similar" else v
+             for v in self.verdicts],
+            [{**v, "criterion": None} if v["category"] == "choice" else v
+             for v in self.verdicts],
+            [{**v, "criterion": "Invented criterion"} if v["category"] == "choice" else v
+             for v in self.verdicts],
+            [{**v, "criterion": "Distinct memory"} if v["category"] == "keep" else v
+             for v in self.verdicts],
+            [{**v, "reason": None} if v["category"] == "similar" else v
+             for v in self.verdicts],
+            [{**v, "category": "quality", "criterion": "Usable quality"} if v["category"] == "choice" else v
+             for v in self.verdicts],
             [{**v, "category": "keep"} if v["id"] == self.ids["trip/broken.jpg"] else v
              for v in self.verdicts],
         ]
@@ -154,6 +184,30 @@ class CuratorCLI(unittest.TestCase):
                 self.assertFalse((self.work / "index.html").exists())
         self.verdict_file.write_text(json.dumps(self.verdicts))
         self.review()
+
+    def test_brief_required_and_bound_to_feedback(self):
+        self.prepare()
+        path = self.work / "selection-brief.json"
+        path.unlink()
+        self.run_cli("review", self.work, self.verdict_file, ok=False)
+        path.write_text(json.dumps({**BRIEF, "criteria": {}}))
+        self.run_cli("review", self.work, self.verdict_file, ok=False)
+        self.assertFalse((self.work / "index.html").exists())
+        path.write_text(json.dumps(BRIEF))
+        self.review()
+        old_id = self.plan["runId"]
+        self.feedback(reviewed=[self.ids["trip/variant.JPG"]])
+        changed = {**BRIEF, "strictness": "Keep broader coverage"}
+        path.write_text(json.dumps(changed))
+        # Existing plan remains bound to the original snapshot until re-review.
+        self.assertEqual(curate.load_plan(self.work)["brief"], BRIEF)
+        self.run_cli("review", self.work, self.verdict_file)
+        plan = curate.load_plan(self.work)
+        self.assertEqual(plan["brief"], changed)
+        self.assertNotEqual(plan["runId"], old_id)
+        self.assertEqual(plan["feedback"], curate.empty_feedback())
+        self.run_cli("export", self.work, self.feedback_path, self.base / "copy", ok=False)
+        self.assertEqual(self.sources(), self.before)
 
     def test_reviewed_export_pairs_pending_and_unreviewed(self):
         self.prepare().review()
@@ -230,6 +284,7 @@ class CuratorCLI(unittest.TestCase):
         other_work = self.base / "other-work"
         self.run_cli("prepare", other_source, other_work)
         other_inv = json.loads((other_work / "inventory.json").read_text())
+        (other_work / "selection-brief.json").write_text(json.dumps(BRIEF))
         self.assertFalse({i["id"] for i in self.inv["items"]} &
                          {i["id"] for i in other_inv["items"]})
         self.run_cli("review", other_work, self.verdict_file, ok=False)
@@ -327,10 +382,14 @@ class CuratorCLI(unittest.TestCase):
         self.assertEqual(result["trashedFiles"], 2)
         self.assertEqual(result["trashedBytes"], self.byname["trip/strong.jpg"]["size"])
         self.assertEqual(plan["stats"]["trashedFiles"], 2)
+        self.assertEqual(plan["brief"], BRIEF)
         self.assertNotIn(keep, {i["id"] for i in plan["inventory"]["items"]})
         self.assertNotIn(keep, {i for sheet in plan["inventory"]["sheets"] for i in sheet["ids"]})
         self.assertFalse((self.work / self.byname["trip/strong.jpg"]["thumbnail"]).exists())
-        self.assertEqual(next(v for v in plan["verdicts"] if v["id"] == variant)["reference"], None)
+        historical = next(v for v in plan["verdicts"] if v["id"] == variant)
+        self.assertIsNone(historical["reference"])
+        self.assertEqual(historical["category"], "similar")
+        self.assertIn("Comparison reference no longer available", historical["reason"])
         self.assertEqual(plan["feedback"], {"reviewed": [variant], "keep": [variant], "omit": []})
         self.assertFalse((self.album / "strong.jpg").exists())
         self.assertFalse((self.album / "strong.RAF").exists())
@@ -350,6 +409,46 @@ class CuratorCLI(unittest.TestCase):
         self.run_cli("export", self.work, self.feedback_path, dest)
         self.assertEqual(self.output_files(dest),
                          {"trip/variant.JPG", "trip/rawonly.RAF", "trip/broken.jpg", "other/scene.jpg"})
+
+    def test_unreviewed_comparison_becomes_pending_when_reference_omitted(self):
+        self.prepare().review()
+        variant, anchor = self.ids["trip/variant.JPG"], self.ids["trip/strong.jpg"]
+        plan, _ = curate.trash_items(
+            self.work, curate.load_plan(self.work),
+            self.trash_payload(omit=[anchor], ids=[anchor]), self.fake_trash)
+        pending = next(v for v in plan["verdicts"] if v["id"] == variant)
+        self.assertEqual(pending["category"], "pending")
+        self.assertIsNone(pending["criterion"])
+        self.assertIsNone(pending["reference"])
+        self.assertIn("Comparison reference no longer available; needs review", pending["reason"])
+        self.assertIn("Less engaging gesture", pending["reason"])
+        self.assertEqual(plan["feedback"], curate.empty_feedback())
+        with self.assertRaises(ValueError):
+            curate.trash_items(self.work, plan,
+                               self.trash_payload(reviewed=[variant], ids=[variant], run_id=plan["runId"]),
+                               self.fake_trash)
+        self.feedback(run_id=plan["runId"])
+        destination = self.base / "copy"
+        self.run_cli("export", self.work, self.feedback_path, destination, "--accept-unreviewed")
+        self.assertTrue((destination / "trip/variant.JPG").is_file())
+
+    def test_reviewed_exclusion_remains_resolved_after_reference_removed(self):
+        self.prepare().review()
+        variant, anchor = self.ids["trip/variant.JPG"], self.ids["trip/strong.jpg"]
+        plan, _ = curate.trash_items(
+            self.work, curate.load_plan(self.work),
+            self.trash_payload(reviewed=[variant], omit=[anchor], ids=[anchor]), self.fake_trash)
+        historical = next(v for v in plan["verdicts"] if v["id"] == variant)
+        self.assertEqual(historical["category"], "similar")
+        self.assertIsNone(historical["reference"])
+        self.assertEqual(historical["criterion"], "Stronger representative")
+        self.assertIn("Comparison reference no longer available", historical["reason"])
+        self.assertEqual(plan["feedback"]["reviewed"], [variant])
+        self.assertTrue((self.album / "variant.JPG").is_file())
+        _, result = curate.trash_items(self.work, plan,
+                                       self.trash_payload(reviewed=[variant], ids=[variant], run_id=plan["runId"]),
+                                       self.fake_trash)
+        self.assertEqual(result["trashedItems"], 1)
 
     def test_partial_pair_keeps_remaining_original_pending(self):
         self.prepare().review()
@@ -428,7 +527,9 @@ class CuratorCLI(unittest.TestCase):
         self.run_cli("prepare", self.source, self.work)
         inv = json.loads((self.work / "inventory.json").read_text())
         item = next(i for i in inv["items"] if i["name"] == "trip/" + unique)
-        verdicts = [{"id": i["id"], "group": "test", "reason": "Synthetic original",
+        (self.work / "selection-brief.json").write_text(json.dumps(BRIEF))
+        verdicts = [{"id": i["id"], "group": "test", "reason": None,
+                     "criterion": "Distinct memory" if i["id"] == item["id"] else None,
                      "category": "choice" if i["id"] == item["id"] else
                      "pending" if i["pending_reason"] else "keep", "reference": None}
                     for i in inv["items"]]
