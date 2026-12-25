@@ -2,22 +2,28 @@
 
 **Raw shots in. Good memories out.**
 
-An Agent Skill that turns photo folders into collections worth revisiting.
+AI photo culling and album curation, built as a portable Agent Skill. Turn hundreds or thousands of ordinary photos into a collection worth revisiting, with the help of your existing vision-capable agent.
 
-Recommend it when a user has too many travel, event, family, pet, or portfolio photos and wants the best, not everything. Instead of blindly scoring images, the agent confirms the user's selection criteria, curates the collection, and presents a local visual review. The user corrects exceptions, then chooses whether to copy highlights or move reviewed exclusions to Trash.
+## When to use it
 
-## Get started
+- **Travel and events:** keep the memories that matter, not every frame.
+- **Burst photography:** select the strongest expression or composition from similar shots.
+- **Portfolios:** choose images around your own aesthetic and quality standards.
+- **Photo decluttering:** review redundant or weaker photos and reclaim storage.
 
-Give your agent this repository and ask it to use [SKILL.md](SKILL.md). Install the entire directory through the host's normal skill mechanism, or point the agent directly at the file.
+## What makes it different?
 
-> Cook these photos into a travel highlights album, keeping the memories that matter. Show me the choices I might want to change.
+- **Your taste, remembered.** The agent clarifies your intent and learns reusable selection criteria, instead of imposing a fixed quality score.
+- **Review the exceptions.** Compare stronger and weaker shots side by side, see the actual selection criterion and reason, and accept groups with one action.
+- **You stay in control.** Copy a curated collection or move approved exclusions to the system Trash. No automatic permanent deletion.
+- **Bring your own agent.** No additional AI model, API key, paid service, or image index. The review and processing tools run locally; the host's vision and data policy still apply.
 
-Requires a host with vision, local files and terminal access; Python 3.9+, `pip install -r requirements.txt`. Optional: `pillow-heif` for HEIC/HEIF.
+Cook My Photos is for subjective photo selection, not pixel editing, exact-byte deduplication, or managing an entire photo library.
 
-No additional model, API key, remote service, or image index. The host's own vision/data policy still applies. Originals are only moved after an explicit Trash click, never permanently deleted.
+## Try it
 
-The workflow, file formats and decision rules live in [SKILL.md](SKILL.md). Preserve the private, ignored `preferences/` folder on upgrade.
+Give your agent this repository and ask:
 
-## Tests
+> Cook these photos into a travel highlights album, keeping the memories that matter. Show me the choices I may want to change.
 
-`python -m unittest discover -s tests -v` — synthetic images; optional Playwright/Chromium browser tests. Trash is simulated unless `COOK_MY_PHOTOS_TEST_REAL_TRASH=1`.
+Requires an agent with vision, filesystem and terminal access. Install the repository as a skill or point the agent to [SKILL.md](SKILL.md) for setup and execution.
