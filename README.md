@@ -1,14 +1,20 @@
-# Photo Curator
+# Cook My Photos
 
-Make a large photo folder worth revisiting. The agent curates a single highlights collection by visual and memory value, presents a local comparison reviewer, and lets the user move confirmed-away originals to OS Trash or copy the selection without changing remaining source files.
+**Raw shots in. Good memories out.**
+
+Make a large photo folder worth revisiting. The agent curates a single highlights collection using the user's chosen selection criteria, presents a local comparison reviewer, and lets the user move confirmed-away originals to OS Trash or copy the selection without changing remaining source files.
 
 This is a portable Agent Skill, not a model or photo-management service. A host with filesystem, terminal and image-viewing capability does the visual judgment. The Python helper supplies contact sheets, deterministic manifests, a browser-based review and non-overwriting export. A temporary loopback-only service is required for the optional Trash action; no remote server, external network request, API key or local model is required. A host vision model may process images off-device according to that host's own data policy.
+
+## Selection criteria are yours
+
+The SOP and the selection policy are independent. When no criteria are supplied, the agent introduces a [default memory-highlights recipe](references/default-criteria.md). It asks targeted questions about unresolved goals and trade-offs, and summarizes your own brief before selecting. A portfolio, a family archive, and an event recap may require very different standards. Each collection gets a task-specific brief; the helper does not rank photos by a prescribed aesthetic score or hard retention quota.
 
 ## Setup
 
 Python 3.9+, Pillow 10+ and Send2Trash (for OS Trash) are the runtime dependencies. Use an existing Python with Pillow, or set up a virtual environment and install `requirements.txt`. Optionally install `pillow-heif` in that same environment for HEIC/HEIF previews. No RAW decoder is required.
 
-Install or expose this whole directory as a skill using the target host's normal skill discovery mechanism (e.g. a skill folder named `photo-curator`). A direct prompt with the path to `SKILL.md` works for hosts that do not discover skills automatically.
+Install or expose this whole directory as a skill using the target host's normal skill discovery mechanism (e.g. a skill folder named `cook-my-photos`). A direct prompt with the path to `SKILL.md` works for hosts that do not discover skills automatically.
 
 ## Basic use
 
@@ -49,7 +55,7 @@ Use the actual IDs and group names appropriate to the collection. Categories:
 - `choice`: sound photograph, but contributes less to the chosen collection.
 - `similar`: genuinely close or repeated view with a stronger representative.
 - `quality`: meaningful visual flaw.
-- `pending`: uncertain or unassessable; preserved by default. Any inventory item with a pending reason must be pending.
+- `pending`: uncertain or unassessable; preserved by default. Any inventory item with a pending reason must be pending. Categories record recommendations under the agreed brief, not universal quality scores.
 
 A candidate's reference can be a keep ID from the same album, or `null` if no honest comparison exists. Keep and pending items use `null`. Review rejects missing, duplicate or invented IDs and invalid references; it cannot prove visual judgment was good.
 
@@ -77,4 +83,4 @@ A source or workdir may include private paths and photos; never commit generated
 python -m unittest discover -s tests -v
 ```
 
-Tests generate synthetic images and files in temporary directories, not personal photographs. The HTTP Trash regression uses a simulated Trash folder by default. Set `PHOTO_CURATOR_TEST_REAL_TRASH=1` only if you want the test to place one uniquely named synthetic photo in actual OS Trash. The browser regression also runs when the Python Playwright package and Chromium (or Chrome) are available; otherwise it is skipped. No browser dependency is required for the CLI.
+Tests generate synthetic images and files in temporary directories, not personal photographs. The HTTP Trash regression uses a simulated Trash folder by default. Set `COOK_MY_PHOTOS_TEST_REAL_TRASH=1` only if you want the test to place one uniquely named synthetic photo in actual OS Trash. The browser regression also runs when the Python Playwright package and Chromium (or Chrome) are available; otherwise it is skipped. No browser dependency is required for the CLI.

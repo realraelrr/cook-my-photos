@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Photo Curator — Review</title>
+  <title>Cook My Photos — Review</title>
   <style>
     :root {
       color-scheme: dark;
@@ -143,7 +143,7 @@
 <body>
   <div class="layout">
     <aside class="sidebar">
-      <div class="brand">Photo Curator</div>
+      <div class="brand">Cook My Photos</div>
       <div id="global" class="global"></div>
       <input id="search" class="search" placeholder="Find an album" aria-label="Find an album">
       <div id="albumList" class="albumlist"></div>
@@ -214,7 +214,7 @@
     const omittable = x => x.category === 'keep' || x.category === 'pending';
     const reviewable = x => candidate(x) || x.category === 'pending';
     const defaultState = {reviewed: [], keep: [], omit: [], album: albums[0]?.id, ...data.feedback};
-    let storageKey = 'photo-curator:' + runId;
+    let storageKey = 'cook-my-photos:' + runId;
     let stored = defaultState, storageOK = true;
     try {
       const local = JSON.parse(localStorage.getItem(storageKey) || '{}');
@@ -368,7 +368,7 @@
           pendingSave = null;
           try {
             const response = await fetch('/feedback', {
-              method: 'POST', headers: {'Content-Type': 'application/json', 'X-Photo-Curator-Token': token},
+              method: 'POST', headers: {'Content-Type': 'application/json', 'X-Cook-My-Photos-Token': token},
               body: JSON.stringify(snapshot),
             });
             if (!response.ok) throw new Error('Review save failed');
@@ -403,7 +403,7 @@
       reviewed = loadIds(feedback.reviewed, reviewable);
       keep = loadIds(feedback.keep, candidate);
       omit = loadIds(feedback.omit, omittable);
-      storageKey = 'photo-curator:' + runId;
+      storageKey = 'cook-my-photos:' + runId;
       album = albums.find(a => a.id === albumId) || albums.find(a => remaining(a)) || albums[0];
       if (oldKey !== storageKey) {
         try { localStorage.removeItem(oldKey); } catch (_) { storageOK = false; }
@@ -425,7 +425,7 @@
           return;
         }
         const response = await fetch('/trash', {
-          method: 'POST', headers: {'Content-Type': 'application/json', 'X-Photo-Curator-Token': data.csrfToken},
+          method: 'POST', headers: {'Content-Type': 'application/json', 'X-Cook-My-Photos-Token': data.csrfToken},
           body: JSON.stringify({...feedback(), ids}),
         });
         const reply = await response.json();

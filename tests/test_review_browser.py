@@ -136,7 +136,7 @@ class ReviewBrowser(unittest.TestCase):
                               content_type="application/javascript")
             elif url.endswith("/feedback"):
                 request = route.request.post_data_json
-                self.assertEqual(route.request.headers["x-photo-curator-token"], "synthetic-token")
+                self.assertEqual(route.request.headers["x-cook-my-photos-token"], "synthetic-token")
                 self.assertEqual(request["runId"], data["runId"])
                 if fail_feedback:
                     route.fulfill(status=400, json={"error": "Synthetic save failure"})
@@ -147,7 +147,7 @@ class ReviewBrowser(unittest.TestCase):
                 request = route.request.post_data_json
                 self.assertEqual(data["feedback"], {key: request[key] for key in ["reviewed", "keep", "omit"]})
                 calls.append(request)
-                self.assertEqual(route.request.headers["x-photo-curator-token"], "synthetic-token")
+                self.assertEqual(route.request.headers["x-cook-my-photos-token"], "synthetic-token")
                 if len(calls) == 2:
                     route.fulfill(status=400, json={"error": "Synthetic stale plan"})
                     return
@@ -188,7 +188,7 @@ class ReviewBrowser(unittest.TestCase):
                                            keep=[], omit=["p"], ids=["p", "c"]))
             self.assertEqual(trash.inner_text(), "Send 1 away · 1.00 KB")
             self.assertIn("1 sent away", page.locator("#cleaned").inner_text())
-            self.assertFalse(page.evaluate("!!localStorage.getItem('photo-curator:trash-one')"))
+            self.assertFalse(page.evaluate("!!localStorage.getItem('cook-my-photos:trash-one')"))
             self.assertIn("Burst", page.locator("h2").inner_text())
 
             fail_feedback = True

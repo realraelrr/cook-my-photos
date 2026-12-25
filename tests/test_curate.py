@@ -405,7 +405,7 @@ class CuratorCLI(unittest.TestCase):
         self.assertTrue((self.album / "variant.JPG").exists())
 
     def test_local_service_synthetic_trash_http(self):
-        real_trash = os.environ.get("PHOTO_CURATOR_TEST_REAL_TRASH") == "1"
+        real_trash = os.environ.get("COOK_MY_PHOTOS_TEST_REAL_TRASH") == "1"
         env = os.environ.copy()
         if real_trash:
             try:
@@ -423,7 +423,7 @@ class CuratorCLI(unittest.TestCase):
                 f"def send2trash(path): Path(path).rename(Path({str(fake)!r}) / Path(path).name)\n")
             env["PYTHONPATH"] = str(mock) + os.pathsep + env.get("PYTHONPATH", "")
         # Use a unique real synthetic original so nothing in the user's Trash is overwritten.
-        unique = "photo-curator-synthetic-" + uuid.uuid4().hex + ".jpg"
+        unique = "cook-my-photos-synthetic-" + uuid.uuid4().hex + ".jpg"
         self.image("trip/" + unique, (19, 27, 81))
         self.run_cli("prepare", self.source, self.work)
         inv = json.loads((self.work / "inventory.json").read_text())
@@ -455,7 +455,7 @@ class CuratorCLI(unittest.TestCase):
         def post(origin_header, csrf, body=payload, route="/trash"):
             request = Request(origin + route, json.dumps(body).encode(),
                               {"Content-Type": "application/json", "Origin": origin_header,
-                               "X-Photo-Curator-Token": csrf})
+                               "X-Cook-My-Photos-Token": csrf})
             with urlopen(request, timeout=20) as r:
                 return json.loads(r.read())
         for invalid_origin, invalid_token in [("https://example.com", token), (origin, "wrong")]:

@@ -807,7 +807,7 @@ def serve(work):
             def do_POST(self):
                 nonlocal plan
                 if (not self.local() or self.headers.get("Origin") != origin
-                        or self.headers.get("X-Photo-Curator-Token") != token):
+                        or self.headers.get("X-Cook-My-Photos-Token") != token):
                     return self.error("Local review authorization required", 403)
                 if self.path not in {"/trash", "/feedback"}:
                     return self.error("Unknown review route", 404)
@@ -871,7 +871,7 @@ def main():
         else:
             export(args.workdir, args.feedback, args.destination, args.accept_unreviewed)
     except (ValueError, OSError, KeyError, TypeError) as exc:
-        parser.exit(2, f"photo-curator: {exc}\n")
+        parser.exit(2, f"cook-my-photos: {exc}\n")
 
 
 if __name__ == "__main__":
