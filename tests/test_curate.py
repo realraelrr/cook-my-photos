@@ -1,4 +1,9 @@
 import json
+import importlib.util
+import re
+import uuid
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
 import os
 import shutil
 import subprocess
@@ -10,6 +15,9 @@ from pathlib import Path
 from PIL import Image
 
 CLI = Path(__file__).resolve().parent.parent / "scripts" / "curate.py"
+SPEC = importlib.util.spec_from_file_location("curate", CLI)
+curate = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(curate)
 
 
 class CuratorCLI(unittest.TestCase):
@@ -281,6 +289,245 @@ class CuratorCLI(unittest.TestCase):
         self.assertFalse((self.source / "generated").exists())
         self.work.mkdir()
         self.run_cli("prepare", self.source, self.work, ok=False)
+
+    def trash_payload(self, reviewed=(), keep=(), omit=(), ids=(), run_id=None):
+        return {"runId": run_id or self.plan["runId"], "reviewed": list(reviewed),
+                "keep": list(keep), "omit": list(omit), "ids": list(ids)}
+
+    def fake_trash(self, path):
+        target = self.base / "fake-trash"
+        target.mkdir(exist_ok=True)
+        Path(path).rename(target / Path(path).name)
+
+    def test_trash_reject_unreviewed_rescued_invented_and_stale(self):
+        self.prepare().review()
+        variant = self.ids["trip/variant.JPG"]
+        keep = self.ids["trip/strong.jpg"]
+        for payload in [
+            self.trash_payload(ids=[variant]),
+            self.trash_payload(reviewed=[variant], keep=[variant], ids=[variant]),
+            self.trash_payload(reviewed=[keep], ids=[keep]),
+            self.trash_payload(ids=["invented"]),
+            self.trash_payload(reviewed=[variant], ids=[variant, variant]),
+            self.trash_payload(reviewed=[variant], ids=[variant], run_id="stale")
+        ]:
+            with self.assertRaises(ValueError):
+                curate.trash_items(self.work, curate.load_plan(self.work), payload, self.fake_trash)
+        self.assertEqual(self.sources(), self.before)
+        self.assertFalse((self.base / "fake-trash").exists())
+
+    def test_trash_prunes_active_items_and_references_and_repeated_requests(self):
+        self.prepare().review()
+        variant = self.ids["trip/variant.JPG"]
+        keep = self.ids["trip/strong.jpg"]
+        other = self.ids["trip/other.png"]
+        payload = self.trash_payload(reviewed=[variant], keep=[variant], omit=[keep], ids=[keep])
+        plan, result = curate.trash_items(self.work, curate.load_plan(self.work), payload, self.fake_trash)
+        self.assertEqual(result["trashedItems"], 1)
+        self.assertEqual(result["trashedFiles"], 2)
+        self.assertEqual(result["trashedBytes"], self.byname["trip/strong.jpg"]["size"])
+        self.assertEqual(plan["stats"]["trashedFiles"], 2)
+        self.assertNotIn(keep, {i["id"] for i in plan["inventory"]["items"]})
+        self.assertNotIn(keep, {i for sheet in plan["inventory"]["sheets"] for i in sheet["ids"]})
+        self.assertFalse((self.work / self.byname["trip/strong.jpg"]["thumbnail"]).exists())
+        self.assertEqual(next(v for v in plan["verdicts"] if v["id"] == variant)["reference"], None)
+        self.assertEqual(plan["feedback"], {"reviewed": [variant], "keep": [variant], "omit": []})
+        self.assertFalse((self.album / "strong.jpg").exists())
+        self.assertFalse((self.album / "strong.RAF").exists())
+        self.assertTrue((self.album / "variant.JPG").exists())
+        self.assertTrue((self.album / "other.png").exists())
+        self.assertFalse((self.work / ".trash-confirmed").exists())
+        with self.assertRaises(ValueError):
+            curate.trash_items(self.work, curate.load_plan(self.work), payload, self.fake_trash)
+        # New plan, remaining candidate explicitly reviewed. Totals increment; no repeat.
+        next_payload = self.trash_payload(reviewed=[variant, other], keep=[variant], ids=[other],
+                                          run_id=plan["runId"])
+        plan, result = curate.trash_items(self.work, curate.load_plan(self.work), next_payload, self.fake_trash)
+        self.assertEqual(result["trashedItems"], 1)
+        self.assertEqual(plan["stats"]["trashedItems"], 2)
+        self.feedback(reviewed=[variant], keep=[variant], run_id=plan["runId"])
+        dest = self.base / "post-trash-highlights"
+        self.run_cli("export", self.work, self.feedback_path, dest)
+        self.assertEqual(self.output_files(dest),
+                         {"trip/variant.JPG", "trip/rawonly.RAF", "trip/broken.jpg", "other/scene.jpg"})
+
+    def test_partial_pair_keeps_remaining_original_pending(self):
+        self.prepare().review()
+        keep = self.ids["trip/strong.jpg"]
+        def partial(path):
+            if Path(path).suffix == ".RAF":
+                raise OSError("synthetic Trash denial")
+            self.fake_trash(path)
+        plan, result = curate.trash_items(
+            self.work, curate.load_plan(self.work),
+            self.trash_payload(omit=[keep], ids=[keep]), partial)
+        self.assertEqual(result["trashedItems"], 0)
+        self.assertEqual(result["trashedFiles"], 1)
+        self.assertEqual(result["trashedBytes"], self.byname["trip/strong.jpg"]["files"][0]["stat"]["size"])
+        self.assertTrue(result["failed"])
+        remaining = next(i for i in plan["inventory"]["items"] if i["name"] == "trip/strong.RAF")
+        self.assertNotEqual(remaining["id"], keep)
+        self.assertTrue(remaining["pending_reason"])
+        self.assertEqual(next(v for v in plan["verdicts"] if v["id"] == remaining["id"])["category"], "pending")
+        self.assertEqual(plan["feedback"]["omit"], [])
+        self.assertTrue((self.album / "strong.RAF").exists())
+        self.assertFalse((self.album / "strong.jpg").exists())
+        self.assertEqual((self.album / "strong.RAF").read_bytes(), b"synthetic RAW pair")
+        self.assertEqual(json.loads((self.work / "inventory.json").read_text()), plan["inventory"])
+
+    def test_interrupted_trash_recovery_does_not_count_unknown_move(self):
+        self.prepare().review()
+        variant = self.ids["trip/variant.JPG"]
+        plan = curate.load_plan(self.work)
+        plan["inFlight"] = [variant]
+        plan["feedback"]["reviewed"] = [variant]
+        curate.save_plan(self.work, plan)
+        self.fake_trash(self.album / "variant.JPG")
+        plan, result = curate.subtract_trashed(self.work, curate.load_plan(self.work), [], set())
+        self.assertEqual(result["trashedItems"], 0)
+        self.assertEqual(result["trashedFiles"], 0)
+        self.assertIn("unconfirmed", result["failed"][0])
+        self.assertNotIn(variant, {i["id"] for i in plan["inventory"]["items"]})
+        self.assertFalse(plan.get("inFlight"))
+        self.assertIn("1 source file", curate.review_warning(plan))
+        self.assertEqual(curate.load_plan(self.work)["unconfirmedFiles"], 1)
+
+    def test_trash_rechecks_all_sources_before_first_move(self):
+        self.prepare().review()
+        variant = self.ids["trip/variant.JPG"]
+        keep = self.ids["trip/strong.jpg"]
+        (self.album / "strong.RAF").write_bytes(b"changed")
+        with self.assertRaises(ValueError):
+            curate.trash_items(self.work, curate.load_plan(self.work),
+                               self.trash_payload(reviewed=[variant], omit=[keep], ids=[variant, keep]),
+                               self.fake_trash)
+        self.assertFalse((self.base / "fake-trash").exists())
+        self.assertTrue((self.album / "variant.JPG").exists())
+
+    def test_local_service_synthetic_trash_http(self):
+        real_trash = os.environ.get("PHOTO_CURATOR_TEST_REAL_TRASH") == "1"
+        env = os.environ.copy()
+        if real_trash:
+            try:
+                import send2trash
+            except ImportError:
+                self.skipTest("Send2Trash not installed")
+        else:
+            # Test the real HTTP interface without modifying the user's OS Trash.
+            mock = self.base / "test-module"
+            mock.mkdir()
+            fake = self.base / "fake-trash"
+            fake.mkdir()
+            (mock / "send2trash.py").write_text(
+                "from pathlib import Path\n"
+                f"def send2trash(path): Path(path).rename(Path({str(fake)!r}) / Path(path).name)\n")
+            env["PYTHONPATH"] = str(mock) + os.pathsep + env.get("PYTHONPATH", "")
+        # Use a unique real synthetic original so nothing in the user's Trash is overwritten.
+        unique = "photo-curator-synthetic-" + uuid.uuid4().hex + ".jpg"
+        self.image("trip/" + unique, (19, 27, 81))
+        self.run_cli("prepare", self.source, self.work)
+        inv = json.loads((self.work / "inventory.json").read_text())
+        item = next(i for i in inv["items"] if i["name"] == "trip/" + unique)
+        verdicts = [{"id": i["id"], "group": "test", "reason": "Synthetic original",
+                     "category": "choice" if i["id"] == item["id"] else
+                     "pending" if i["pending_reason"] else "keep", "reference": None}
+                    for i in inv["items"]]
+        verdict_file = self.work / "verdicts.json"
+        verdict_file.write_text(json.dumps(verdicts))
+        self.run_cli("review", self.work, verdict_file)
+        process = subprocess.Popen([sys.executable, str(CLI), "serve", str(self.work)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        def cleanup():
+            process.terminate()
+            process.communicate(timeout=10)
+        self.addCleanup(cleanup)
+        line = process.stdout.readline()
+        match = re.search(r"http://127\.0\.0\.1:\d+", line)
+        self.assertIsNotNone(match, line)
+        origin = match.group(0)
+        def get_data():
+            with urlopen(origin + "/data.js", timeout=10) as r:
+                return json.loads(r.read().decode().removeprefix("window.REVIEW_DATA = ").removesuffix(";\n"))
+        data = get_data()
+        token = data["csrfToken"]
+        identifier = item["id"]
+        payload = {"runId": data["runId"], "reviewed": [identifier], "keep": [], "omit": [], "ids": [identifier]}
+        def post(origin_header, csrf, body=payload, route="/trash"):
+            request = Request(origin + route, json.dumps(body).encode(),
+                              {"Content-Type": "application/json", "Origin": origin_header,
+                               "X-Photo-Curator-Token": csrf})
+            with urlopen(request, timeout=20) as r:
+                return json.loads(r.read())
+        for invalid_origin, invalid_token in [("https://example.com", token), (origin, "wrong")]:
+            with self.assertRaises(HTTPError) as err:
+                post(invalid_origin, invalid_token)
+            self.assertEqual(err.exception.code, 403)
+        with self.assertRaises(HTTPError) as err:
+            urlopen(origin + "/../inventory.json", timeout=5)
+        self.assertEqual(err.exception.code, 404)
+        with urlopen(origin + "/preview/" + identifier, timeout=10) as r:
+            self.assertEqual(r.read(), (self.album / unique).read_bytes())
+        self.assertTrue((self.album / unique).exists())
+        feedback = {k: v for k, v in payload.items() if k != "ids"}
+        with self.assertRaises(HTTPError):
+            post(origin, token, {**feedback, "runId": "stale"}, "/feedback")
+        with self.assertRaises(HTTPError):
+            post(origin, token, {**feedback, "keep": ["invented"]}, "/feedback")
+        saved = post(origin, token, feedback, "/feedback")
+        self.assertEqual(saved["feedback"]["reviewed"], [identifier])
+        self.assertTrue((self.album / unique).exists())
+        process.terminate()
+        process.communicate(timeout=10)
+        process = subprocess.Popen([sys.executable, str(CLI), "serve", str(self.work)],
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, env=env)
+        line = process.stdout.readline()
+        match = re.search(r"http://127\.0\.0\.1:\d+", line)
+        self.assertIsNotNone(match, line)
+        origin = match.group(0)
+        data = get_data()
+        token = data["csrfToken"]
+        self.assertEqual(data["feedback"]["reviewed"], [identifier])
+        self.assertTrue((self.album / unique).exists())
+        # A new tab becomes the sole writable reviewer. A stale tab cannot undo
+        # a rescue or move the original after that newer decision.
+        old_token = token
+        latest = get_data()
+        token = latest["csrfToken"]
+        self.assertNotEqual(token, old_token)
+        rescued = {**feedback, "keep": [identifier]}
+        post(origin, token, rescued, "/feedback")
+        for route, body in [("/feedback", feedback), ("/trash", payload)]:
+            with self.assertRaises(HTTPError) as err:
+                post(origin, old_token, body, route)
+            self.assertEqual(err.exception.code, 403)
+        self.assertEqual(curate.load_plan(self.work)["feedback"]["keep"], [identifier])
+        self.assertTrue((self.album / unique).exists())
+        # A deliberate correction in the latest tab remains allowed.
+        post(origin, token, feedback, "/feedback")
+        result = post(origin, token)
+        self.assertEqual(result["result"], {"trashedItems": 1, "trashedFiles": 1,
+                                           "trashedBytes": item["size"], "failed": []})
+        self.assertFalse((self.album / unique).exists())
+        self.assertEqual(get_data()["runId"], result["data"]["runId"])
+        self.assertEqual(get_data()["stats"]["trashedItems"], 1)
+        self.assertNotIn(identifier, {i["id"] for a in get_data()["albums"] for i in a["items"]})
+        with self.assertRaises(HTTPError):
+            urlopen(origin + "/preview/" + identifier, timeout=5)
+        with self.assertRaises(HTTPError):
+            post(origin, token)
+        # Check actual Trash entry when the platform permits directory access.
+        trash = Path.home() / ".Trash"
+        if not real_trash:
+            self.assertEqual((fake / unique).stat().st_size, item["size"])
+        elif sys.platform == "darwin" and os.access(trash, os.R_OK):
+            try:
+                paths = list(trash.glob(unique))
+            except PermissionError:
+                paths = None
+            if paths is not None:
+                self.assertEqual(len(paths), 1)
+                self.assertEqual(paths[0].stat().st_size, item["size"])
+
 
 
 if __name__ == "__main__":

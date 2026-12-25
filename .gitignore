@@ -12,3 +12,5 @@ review-feedback.json
 verdicts.json
 thumbs/
 sheets/
+.review.lock
+.trash-confirmed

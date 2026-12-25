@@ -1,1 +1,2 @@
 Pillow>=10
+Send2Trash>=1.8

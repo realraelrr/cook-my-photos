@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
-"""Prepare a read-only photo inventory, check selections, and copy highlights."""
+"""Prepare a photo inventory, review highlights, and optionally move approved originals to Trash."""
 import argparse
 import hashlib
 import json
+import mimetypes
+import secrets
 import os
 import shutil
 import sys
@@ -10,6 +12,8 @@ import tempfile
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path, PurePosixPath
 
 from PIL import Image, ImageDraw, ImageOps
@@ -203,37 +207,42 @@ def create_preview(root, work, item):
     return item
 
 
-def draw_sheets(work, items):
+def sheet_layout(items):
     by_album = defaultdict(list)
     for item in items:
         by_album[item["album"]].append(item)
-    sheets = []
-    for album, members in sorted(by_album.items()):
-        album_id = digest(album)[:10]
-        folder = work / "sheets" / album_id
-        folder.mkdir(parents=True)
-        for start in range(0, len(members), 24):
-            chunk = members[start:start + 24]
-            cols, tw, th = 4, 260, 216
-            rows = (len(chunk) + cols - 1) // cols
-            canvas = Image.new("RGB", (cols * tw, rows * th), "#202124")
-            draw = ImageDraw.Draw(canvas)
-            for k, item in enumerate(chunk):
-                x, y = k % cols * tw, k // cols * th
-                if item["thumbnail"]:
-                    with Image.open(work / item["thumbnail"]) as thumbnail:
-                        thumbnail.thumbnail((tw - 8, th - 30))
-                        canvas.paste(thumbnail, (x + (tw-thumbnail.width)//2,
-                                                 y + (th-30-thumbnail.height)//2))
-                else:
-                    draw.text((x + 40, y + 80), "Preview unavailable", fill="white")
-                draw.text((x + 8, y + th - 24), item["id"] +
-                          ("  [pending]" if item["pending_reason"] else ""), fill="white")
-            path = folder / f"{start//24+1:04}.jpg"
-            canvas.save(path, quality=88)
-            sheets.append({"album": album, "path": path.relative_to(work).as_posix(),
-                           "ids": [i["id"] for i in chunk]})
-    return sheets
+    return [{"album": album, "path": f"sheets/{digest(album)[:10]}/{start//24+1:04}.jpg",
+             "ids": [i["id"] for i in members[start:start+24]]}
+            for album, members in sorted(by_album.items())
+            for start in range(0, len(members), 24)]
+
+
+def draw_sheets(work, items, albums=None):
+    by_id = {i["id"]: i for i in items}
+    layout = sheet_layout(items)
+    for sheet in layout:
+        if albums is not None and sheet["album"] not in albums:
+            continue
+        chunk = [by_id[identifier] for identifier in sheet["ids"]]
+        cols, tw, th = 4, 260, 216
+        rows = (len(chunk) + cols - 1) // cols
+        canvas = Image.new("RGB", (cols * tw, rows * th), "#202124")
+        draw = ImageDraw.Draw(canvas)
+        for k, item in enumerate(chunk):
+            x, y = k % cols * tw, k // cols * th
+            if item["thumbnail"]:
+                with Image.open(work / item["thumbnail"]) as thumbnail:
+                    thumbnail.thumbnail((tw - 8, th - 30))
+                    canvas.paste(thumbnail, (x + (tw-thumbnail.width)//2,
+                                             y + (th-30-thumbnail.height)//2))
+            else:
+                draw.text((x + 40, y + 80), "Preview unavailable", fill="white")
+            draw.text((x + 8, y + th - 24), item["id"] +
+                      ("  [pending]" if item["pending_reason"] else ""), fill="white")
+        path = work / sheet["path"]
+        path.parent.mkdir(parents=True, exist_ok=True)
+        canvas.save(path, quality=88)
+    return layout
 
 
 def prepare(source, work, jobs):
@@ -268,9 +277,10 @@ def prepare(source, work, jobs):
         raise
 
 
-def load_inventory(work):
+def load_inventory(work, inv=None, allow_empty=False):
     work = work.resolve(strict=True)
-    inv = read_json(work / "inventory.json")
+    if inv is None:
+        inv = read_json(work / "inventory.json")
     if not isinstance(inv, dict) or inv.get("version") != 1:
         raise ValueError("Unsupported inventory")
     root = Path(inv["source"])
@@ -291,10 +301,15 @@ def load_inventory(work):
                 raise ValueError("Duplicate inventory path")
             checked_source(root, rec)
             files.add(rec["path"])
+        if any(PurePosixPath(r["path"]).parent.as_posix() != item["album"]
+               for r in item["files"]):
+            raise ValueError("Inventory member is outside its album")
+        if len(item["files"]) > 1 and len(pair_items(root, item["files"])) != 1:
+            raise ValueError("Invalid paired inventory members")
         if identifier != item_id(root, item["files"]):
             raise ValueError("Invalid inventory ID")
         by_id[identifier] = item
-    if not by_id:
+    if not by_id and not allow_empty:
         raise ValueError("Empty inventory")
     current, _ = discover(root)
     added = {r["path"] for r in current} - files
@@ -338,11 +353,11 @@ def validate_verdicts(by_id, verdicts):
     return clean
 
 
-def review(work, verdict_path):
-    root, inv, by_id = load_inventory(work)
-    verdicts = validate_verdicts(by_id, read_json(verdict_path))
-    canonical = list(sorted(verdicts.values(), key=lambda v: v["id"]))
-    run_id = digest({"inventory": inv, "verdicts": canonical})
+def plan_hash(inv, verdicts):
+    return digest({"inventory": inv, "verdicts": sorted(verdicts, key=lambda v: v["id"])})
+
+
+def review_data(work, root, inv, by_id, verdicts, run_id, token=None):
     albums = defaultdict(list)
     for identifier, item in by_id.items():
         v = verdicts[identifier]
@@ -354,22 +369,115 @@ def review(work, verdict_path):
         original = checked_source(root, item["files"][0])
         if item["preview"] not in (None, original.as_uri()):
             raise ValueError(f"Invalid preview path: {identifier}")
+        preview = f"preview/{identifier}" if token and item["preview"] else item["preview"]
         albums[item["album"]].append({"id": identifier,
                                       "name": Path(item["name"]).name,
                                       "category": v["category"], "group": v["group"],
                                       "reason": v["reason"], "reference": v["reference"],
-                                      "thumb": item["thumbnail"], "preview": item["preview"],
+                                      "thumb": thumb, "preview": preview,
                                       "size": item["size"], "pending_reason": item["pending_reason"],
                                       "files": [r["path"] for r in item["files"]]})
-    ui = {"runId": run_id, "albums": [
+    return {"runId": run_id, "albums": [
         {"id": digest(a)[:12], "name": root.name if a == "." else a, "items": members}
         for a, members in sorted(albums.items())]}
-    # JSON is data, not executable input; escape '<' as defense for inline consumers too.
-    js = "window.REVIEW_DATA = " + json.dumps(ui, ensure_ascii=True).replace("<", "\\u003c") + ";\n"
+
+
+def data_script(data):
+    return "window.REVIEW_DATA = " + json.dumps(data, ensure_ascii=True).replace("<", "\\u003c") + ";\n"
+
+
+def empty_stats():
+    return {"trashedItems": 0, "trashedFiles": 0, "trashedBytes": 0}
+
+
+def empty_feedback():
+    return {"reviewed": [], "keep": [], "omit": []}
+
+
+def save_plan(work, plan):
+    # Compact canonical state: feedback saves occur frequently for large collections.
+    write_text(work / "review-plan.json", json.dumps(plan, ensure_ascii=True, separators=(",", ":")))
+
+
+def load_plan(work):
+    plan = read_json(work / "review-plan.json")
+    if "inventory" not in plan:  # existing copy-only workspace
+        inv = read_json(work / "inventory.json")
+        plan = {**plan, "inventory": inv, "stats": empty_stats(), "feedback": empty_feedback()}
+    if plan["runId"] != plan_hash(plan["inventory"], plan["verdicts"]):
+        raise ValueError("Review plan does not match its inventory and verdicts")
+    return plan
+
+
+def validated_plan(work, plan):
+    if plan.get("inFlight"):
+        raise ValueError("An approved Trash action was interrupted; reopen the local reviewer")
+    root, inv, by_id = load_inventory(work, plan["inventory"], allow_empty=True)
+    verdicts = validate_verdicts(by_id, plan["verdicts"])
+    return root, inv, by_id, verdicts
+
+
+def review_warning(plan):
+    count = plan.get("unconfirmedFiles", 0)
+    return (f"{count} source file(s) missing after an approved Trash attempt; move unconfirmed. "
+            "Check OS Trash." if count else None)
+
+
+def refresh_mirrors(work, plan, rebuild=False):
+    work = work.resolve(strict=True)
+    root, inv, by_id, verdicts = validated_plan(work, plan)
+    # Only our known generated directories are managed; never follow directory symlinks.
+    if rebuild:
+        thumbs = work / "thumbs"
+        if thumbs.resolve() != thumbs or not thumbs.is_dir():
+            raise ValueError("Generated thumbnails directory changed")
+        active = {i["thumbnail"] for i in by_id.values() if i["thumbnail"]}
+        for path in thumbs.glob("P*.jpg"):
+            if path.relative_to(work).as_posix() not in active:
+                path.unlink()
+        sheets = work / "sheets"
+        if sheets.resolve() != sheets:
+            raise ValueError("Generated contact sheet directory changed")
+        previous = read_json(work / "inventory.json") if (work / "inventory.json").is_file() else {}
+        before, after = defaultdict(list), defaultdict(list)
+        for sheet in previous.get("sheets", []):
+            before[sheet["album"]].append(sheet)
+        for sheet in inv["sheets"]:
+            after[sheet["album"]].append(sheet)
+        changed = {a for a in set(before) | set(after) if before[a] != after[a]}
+        for album in changed:
+            folder = sheets / digest(album)[:10]
+            if folder.resolve() != folder:
+                raise ValueError("Generated contact sheet folder changed")
+            if folder.exists():
+                shutil.rmtree(folder)
+        draw_sheets(work, inv["items"], changed)
+    data = review_data(work, root, inv, by_id, verdicts, plan["runId"])
+    data.update(stats=plan["stats"], feedback=plan["feedback"], warning=review_warning(plan))
+    write_json(work / "inventory.json", inv)
     write_text(work / "index.html", TEMPLATE.read_text(encoding="utf-8"))
-    write_text(work / "data.js", js)
-    write_json(work / "review-plan.json", {"runId": run_id, "verdicts": canonical})
-    print(f"Review {len(by_id)} items in {work / 'index.html'} (local browser).")
+    write_text(work / "data.js", data_script(data))
+
+
+def review(work, verdict_path):
+    work = work.resolve(strict=True)
+    old = load_plan(work) if (work / "review-plan.json").exists() else None
+    if old:
+        root, inv, by_id, _ = validated_plan(work, old)
+    else:
+        root, inv, by_id = load_inventory(work)
+    verdicts = validate_verdicts(by_id, read_json(verdict_path))
+    canonical = sorted(verdicts.values(), key=lambda v: v["id"])
+    run_id = plan_hash(inv, canonical)
+    # Validate previews before changing the canonical plan.
+    review_data(work, root, inv, by_id, verdicts, run_id)
+    plan = {"runId": run_id, "inventory": inv, "verdicts": canonical,
+            "stats": old["stats"] if old else empty_stats(),
+            "unconfirmedFiles": old.get("unconfirmedFiles", 0) if old else 0,
+            "feedback": old["feedback"] if old and run_id == old["runId"] else empty_feedback()}
+    save_plan(work, plan)
+    refresh_mirrors(work, plan)
+    print(f"Reviewed plan for {len(by_id)} items; run serve {work} to open the local reviewer.")
 
 
 def feedback_ids(feedback, key, valid):
@@ -380,22 +488,26 @@ def feedback_ids(feedback, key, valid):
     return set(values)
 
 
-def export(work, feedback_path, dest, accept_unreviewed):
-    root, inv, by_id = load_inventory(work)
-    plan = read_json(work / "review-plan.json")
-    verdicts = validate_verdicts(by_id, plan["verdicts"])
-    run_id = digest({"inventory": inv, "verdicts": sorted(verdicts.values(), key=lambda v: v["id"])})
-    feedback = read_json(feedback_path)
-    if not isinstance(feedback, dict) or feedback.get("runId") != run_id or plan.get("runId") != run_id:
-        raise ValueError("Feedback does not match the current inventory and verdicts")
+def decision_sets(by_id, verdicts, feedback):
     candidates = {i for i, v in verdicts.items() if v["category"] in CANDIDATES}
-    selected_default = {i for i, v in verdicts.items() if v["category"] in {"keep", "pending"}}
+    selected_default = set(by_id) - candidates
     reviewed = feedback_ids(feedback, "reviewed", set(by_id))
     keep = feedback_ids(feedback, "keep", candidates)
     omit = feedback_ids(feedback, "omit", selected_default)
-    # Feedback decisions alone do not authorize any source mutation.
     unreviewed = candidates - reviewed - keep
     rejected = (candidates & reviewed) - keep
+    return reviewed, keep, omit, unreviewed, rejected
+
+
+def export(work, feedback_path, dest, accept_unreviewed):
+    work = work.resolve(strict=True)
+    plan = load_plan(work)
+    root, inv, by_id, verdicts = validated_plan(work, plan)
+    run_id = plan["runId"]
+    feedback = read_json(feedback_path)
+    if not isinstance(feedback, dict) or feedback.get("runId") != run_id:
+        raise ValueError("Feedback does not match the current inventory and verdicts")
+    reviewed, keep, omit, unreviewed, rejected = decision_sets(by_id, verdicts, feedback)
     if accept_unreviewed:
         rejected |= unreviewed
     retained = set(by_id) - rejected - omit
@@ -444,6 +556,289 @@ def export(work, feedback_path, dest, accept_unreviewed):
     print(f"Receipt: {work / 'export-receipt.json'}")
 
 
+@contextmanager
+def review_lock(work):
+    inv = (load_plan(work)["inventory"] if (work / "review-plan.json").exists()
+           else read_json(work / "inventory.json"))
+    disjoint(Path(inv["source"]).resolve(strict=True), work)
+    disjoint(SKILL_ROOT, work)
+    path = work / ".review.lock"
+    if path.is_symlink():
+        raise ValueError("Invalid review lock")
+    with path.open("a+b") as lock:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            raise ValueError("This review workspace is already open") from exc
+        yield
+
+
+def subtract_trashed(work, plan, failed, verified):
+    """Reconcile the approved in-flight batch against the current source paths."""
+    inv = plan["inventory"]
+    root = Path(inv["source"])
+    approved = set(plan["inFlight"])
+    items, verdicts, removed_ids = [], [], set()
+    old_verdicts = {v["id"]: v for v in plan["verdicts"]}
+    delta = empty_stats()
+    unconfirmed = plan.get("unconfirmedFiles", 0)
+    for item in inv["items"]:
+        identifier = item["id"]
+        v = old_verdicts[identifier]
+        if identifier not in approved:
+            items.append(item)
+            verdicts.append(v)
+            continue
+        remaining = []
+        confirmed = 0
+        for rec in item["files"]:
+            path = root.joinpath(*safe_relative(rec["path"]).parts)
+            if os.path.lexists(path):
+                checked_source(root, rec)
+                remaining.append(rec)
+            elif rec["path"] in verified:
+                confirmed += 1
+                delta["trashedFiles"] += 1
+                delta["trashedBytes"] += rec["stat"]["size"]
+            else:
+                unconfirmed += 1
+                failed.append(f"{rec['path']}: source missing; Trash move unconfirmed")
+        if len(remaining) == len(item["files"]):
+            items.append(item)
+            verdicts.append(v)
+            continue
+        removed_ids.add(identifier)
+        if not remaining:
+            if confirmed == len(item["files"]):
+                delta["trashedItems"] += 1
+            continue
+        # A failed pair stays active and cannot inherit the approval for the old pair.
+        note = "Incomplete Trash move: remaining original needs review"
+        failed.append(f"{item['name']}: {note}")
+        new_id = item_id(root, remaining)
+        items.append({**item, "id": new_id, "name": remaining[0]["path"], "files": remaining,
+                      "size": sum(r["stat"]["size"] for r in remaining),
+                      "thumbnail": None, "preview": None, "pending_reason": note})
+        verdicts.append({"id": new_id, "group": v["group"], "category": "pending",
+                         "reason": note, "reference": None})
+    verdicts = sorted(({**v, "reference": None} if v["reference"] in removed_ids else v
+                       for v in verdicts), key=lambda v: v["id"])
+    inv = {**inv, "items": items, "sheets": sheet_layout(items)}
+    plan = {"inventory": inv, "verdicts": verdicts, "runId": plan_hash(inv, verdicts),
+            "stats": {k: plan["stats"][k] + delta[k] for k in delta},
+            "unconfirmedFiles": unconfirmed,
+            "feedback": {k: sorted(set(values) - removed_ids)
+                         for k, values in plan["feedback"].items()}}
+    # Canonical plan is authoritative even if refreshing disposable caches is interrupted.
+    save_plan(work, plan)
+    (work / ".trash-confirmed").unlink(missing_ok=True)
+    refresh_mirrors(work, plan, rebuild=bool(removed_ids))
+    return plan, {**delta, "failed": failed}
+
+
+def trash_items(work, plan, payload, move):
+    root, inv, by_id, verdicts = validated_plan(work, plan)
+    if (not isinstance(payload, dict) or set(payload) != {"runId", "reviewed", "keep", "omit", "ids"}
+            or payload["runId"] != plan["runId"]):
+        raise ValueError("Trash request does not match the current review; reload")
+    reviewed, keep, omit, _, rejected = decision_sets(by_id, verdicts, payload)
+    ids = feedback_ids(payload, "ids", set(by_id))
+    if not ids or not ids <= (rejected | omit):
+        raise ValueError("Only reviewed-away candidates or explicitly omitted highlights may go to Trash")
+    # Verify every requested original before performing the first move.
+    for identifier in ids:
+        for rec in by_id[identifier]["files"]:
+            checked_source(root, rec)
+    plan = {**plan, "inFlight": sorted(ids),
+            "feedback": {"reviewed": sorted(reviewed), "keep": sorted(keep), "omit": sorted(omit)}}
+    journal = work / ".trash-confirmed"
+    journal.unlink(missing_ok=True)
+    failed, verified = [], set()
+    with journal.open("x", encoding="utf-8") as confirmations:
+        save_plan(work, plan)
+        for identifier, item in by_id.items():
+            if identifier not in ids:
+                continue
+            for rec in item["files"]:
+                try:
+                    source = checked_source(root, rec)
+                    move(str(source))
+                    if os.path.lexists(source):
+                        raise OSError("original still present after Trash move")
+                    verified.add(rec["path"])
+                    confirmations.write(json.dumps(rec["path"]) + "\n")
+                    confirmations.flush()
+                except Exception as exc:
+                    failed.append(f"{rec['path']}: {exc}")
+                    # Don't continue another member of an incomplete RAW/JPEG pair.
+                    break
+    return subtract_trashed(work, plan, failed, verified)
+
+
+def confirmed_paths(work):
+    journal = work / ".trash-confirmed"
+    if not journal.is_file() or journal.is_symlink():
+        return set()
+    result = set()
+    for line in journal.read_text(encoding="utf-8").splitlines():
+        try:
+            path = json.loads(line)
+            if isinstance(path, str):
+                result.add(path)
+        except ValueError:
+            pass  # an interrupted final journal write is not confirmation
+    return result
+
+
+def save_feedback(work, plan, payload):
+    if (plan.get("inFlight") or not isinstance(payload, dict)
+            or set(payload) != {"runId", "reviewed", "keep", "omit"}
+            or payload["runId"] != plan["runId"]):
+        raise ValueError("Feedback does not match the current review; reload")
+    by_id = {i["id"]: i for i in plan["inventory"]["items"]}
+    verdicts = validate_verdicts(by_id, plan["verdicts"])
+    reviewed, keep, omit, _, _ = decision_sets(by_id, verdicts, payload)
+    plan = {**plan, "feedback": {"reviewed": sorted(reviewed), "keep": sorted(keep), "omit": sorted(omit)}}
+    save_plan(work, plan)
+    return plan
+
+
+def active_data(work, plan, token):
+    root, inv, by_id, verdicts = validated_plan(work, plan)
+    data = review_data(work, root, inv, by_id, verdicts, plan["runId"], token)
+    data.update(trashEnabled=True, csrfToken=token, stats=plan["stats"],
+                feedback=plan["feedback"], warning=review_warning(plan))
+    return data
+
+
+def serve(work):
+    try:
+        from send2trash import send2trash
+    except ImportError as exc:
+        raise ValueError("Install Send2Trash from requirements.txt before running serve") from exc
+
+    work = work.resolve(strict=True)
+    with review_lock(work):
+        plan = load_plan(work)
+        if plan.get("inFlight"):
+            plan, recovered = subtract_trashed(
+                work, plan, ["Previous approved Trash action interrupted; reconciled missing source paths. "
+                             "Check OS Trash for those originals."], confirmed_paths(work))
+            print(json.dumps(recovered, ensure_ascii=False), flush=True)
+        # Repair mirrors if the previous process stopped after its canonical plan commit.
+        rebuild = (not (work / "inventory.json").is_file()
+                   or read_json(work / "inventory.json") != plan["inventory"])
+        refresh_mirrors(work, plan, rebuild=rebuild)
+        token = secrets.token_urlsafe(32)
+
+        class Handler(BaseHTTPRequestHandler):
+            def headers_for(self, status, content_type, size):
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Content-Length", str(size))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+                self.send_header("Referrer-Policy", "no-referrer")
+                self.send_header("Content-Security-Policy",
+                                 "default-src 'self'; img-src 'self' data:; "
+                                 "style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; "
+                                 "object-src 'none'; frame-ancestors 'none'; base-uri 'none'")
+                self.end_headers()
+
+            def respond(self, value, status=200, mime="application/json; charset=utf-8"):
+                body = (json.dumps(value, ensure_ascii=True) if mime.startswith("application/json")
+                        else value).encode("utf-8")
+                self.headers_for(status, mime, len(body))
+                self.wfile.write(body)
+
+            def error(self, exc, status=400):
+                self.respond({"error": str(exc)}, status)
+
+            def local(self):
+                return (self.headers.get("Host") == authority
+                        and self.headers.get("Sec-Fetch-Site") not in {"cross-site", "same-site"})
+
+            def do_GET(self):
+                nonlocal plan, token
+                if not self.local():
+                    return self.error("Local origin required", 403)
+                try:
+                    if self.path in {"/", "/index.html"}:
+                        return self.respond(TEMPLATE.read_text(encoding="utf-8"),
+                                            mime="text/html; charset=utf-8")
+                    if self.path == "/data.js":
+                        plan = load_plan(work)
+                        next_token = secrets.token_urlsafe(32)
+                        script = data_script(active_data(work, plan, next_token))
+                        # Only the latest opened/reloaded reviewer can change decisions.
+                        token = next_token
+                        return self.respond(script, mime="application/javascript; charset=utf-8")
+                    # No arbitrary filesystem path: map a validated current item ID to one file.
+                    items = {i["id"]: i for i in plan["inventory"]["items"]}
+                    identifier = self.path.removeprefix("/preview/") if self.path.startswith("/preview/") else None
+                    if identifier in items and items[identifier]["preview"]:
+                        path = checked_source(Path(plan["inventory"]["source"]),
+                                              items[identifier]["files"][0])
+                    elif self.path.startswith("/thumbs/"):
+                        identifier = self.path[len("/thumbs/"):-4]
+                        thumb = items.get(identifier, {}).get("thumbnail")
+                        if not thumb or self.path != "/" + thumb:
+                            return self.error("Unknown thumbnail", 404)
+                        path = work / thumb
+                        if path.resolve() != path:
+                            raise ValueError("Thumbnail path changed")
+                    else:
+                        return self.error("Unknown review route", 404)
+                    with path.open("rb") as f:
+                        self.headers_for(200, mimetypes.guess_type(path.name)[0] or "application/octet-stream",
+                                         os.fstat(f.fileno()).st_size)
+                        shutil.copyfileobj(f, self.wfile)
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    if not isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+                        self.error(exc)
+
+            def do_POST(self):
+                nonlocal plan
+                if (not self.local() or self.headers.get("Origin") != origin
+                        or self.headers.get("X-Photo-Curator-Token") != token):
+                    return self.error("Local review authorization required", 403)
+                if self.path not in {"/trash", "/feedback"}:
+                    return self.error("Unknown review route", 404)
+                try:
+                    if self.headers.get_content_type() != "application/json":
+                        raise ValueError("Expected JSON")
+                    length = int(self.headers.get("Content-Length", "0"))
+                    if not 0 < length <= 16 * 1024 * 1024:
+                        raise ValueError("Invalid request length")
+                    payload = json.loads(self.rfile.read(length))
+                    if self.path == "/feedback":
+                        plan = save_feedback(work, load_plan(work), payload)
+                        self.respond({"feedback": plan["feedback"]})
+                    else:
+                        plan, result = trash_items(work, load_plan(work), payload, send2trash)
+                        self.respond({"data": active_data(work, plan, token),
+                                      "feedback": plan["feedback"], "result": result})
+                except (ValueError, OSError, KeyError, TypeError) as exc:
+                    if not isinstance(exc, (BrokenPipeError, ConnectionResetError)):
+                        self.error(exc)
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            authority = f"127.0.0.1:{server.server_port}"
+            origin = "http://" + authority
+            print(f"Open {origin}/ (local session; Ctrl+C to stop).", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                pass
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -454,6 +849,8 @@ def main():
     r = commands.add_parser("review", help="Validate complete verdict list and create local reviewer")
     r.add_argument("workdir", type=Path)
     r.add_argument("verdicts", type=Path)
+    server = commands.add_parser("serve", help="Open the local reviewer with confirmed Trash action")
+    server.add_argument("workdir", type=Path)
     e = commands.add_parser("export", help="Copy selected originals to a fresh folder")
     e.add_argument("workdir", type=Path)
     e.add_argument("feedback", type=Path)
@@ -467,7 +864,10 @@ def main():
                 raise ValueError("--jobs must be positive")
             prepare(args.source, args.workdir, args.jobs)
         elif args.command == "review":
-            review(args.workdir, args.verdicts)
+            with review_lock(args.workdir.resolve(strict=True)):
+                review(args.workdir, args.verdicts)
+        elif args.command == "serve":
+            serve(args.workdir)
         else:
             export(args.workdir, args.feedback, args.destination, args.accept_unreviewed)
     except (ValueError, OSError, KeyError, TypeError) as exc:

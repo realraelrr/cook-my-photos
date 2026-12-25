@@ -75,6 +75,22 @@
     .progress i { display: block; height: 100%; background: var(--green) }
     .primary { background: #d7e6d9; color: #182019; border: 0; font-weight: 600; padding: 11px 21px; min-width: 120px }
     .primary:hover { background: #c0d9c5 }
+    #cleanupHome { display: contents }
+    .cleanup { display: flex; gap: 10px; align-items: center; justify-content: space-between; border-top: 1px solid var(--line); padding: 10px 0 0 }
+    .cleanup[hidden] { display: none }
+    .cleanuptext { min-width: 0; flex: 1; color: var(--muted); font-size: 12px; overflow-wrap: anywhere }
+    .cleanuptext strong { color: var(--green); font-weight: 600 }
+    .cleanupstatus { max-height: 70px; overflow: auto; color: var(--green); margin-top: 3px }
+    .cleanupstatus.warning { color: var(--amber) }
+    .send-away { background: #dce6d6; color: #202b20; border: 0; font-weight: 700; padding: 12px 20px; white-space: nowrap }
+    .send-away:hover { background: #bfdbbf }
+    .cleanup.sent .send-away { animation: send-away .65s ease-out }
+    @keyframes send-away { from { box-shadow: 0 0 0 0 #b3dbbbcc } to { box-shadow: 0 0 0 13px #b3dbbb00 } }
+    @media(prefers-reduced-motion: reduce) { .cleanup.sent .send-away { animation: none } }
+    .complete strong { font-size: 28px }
+    .complete .cleanup { width: min(100%, 540px); border-top: 0; flex-direction: column; gap: 14px; padding: 12px 0 }
+    .complete .send-away { order: -1; padding: 15px 22px; font-size: 16px }
+    .complete .cleanuptext { text-align: center }
     .empty { display: flex; flex: 1; justify-content: center; align-items: center; flex-direction: column; gap: 12px; text-align: center; padding: 20px; color: var(--muted) }
     .empty strong { font-size: 22px; color: var(--text) }
     .overlay { position: fixed; inset: 0; z-index: 9; background: #101113; display: flex; flex-direction: column; padding: 16px 22px; gap: 9px }
@@ -114,6 +130,9 @@
       .overlaybody { grid-template-columns: 1fr; gap: 5px }
       .overlay { padding: 8px }
       .hint { display: none }
+      .cleanup { flex-wrap: wrap; gap: 5px; padding-top: 6px }
+      .cleanuptext { flex-basis: 100%; font-size: 11px }
+      .send-away { padding: 8px 12px; width: 100% }
       .scenehead { padding: 7px }
       .scenehead h2 { font-size: 15px }
       .reasons { max-height: 65px }
@@ -149,6 +168,19 @@
         <span class="hint" id="hint"></span>
         <button id="next" class="primary" title="Right arrow or Space">Accept &amp; next →</button>
       </footer>
+      <div id="cleanupHome">
+        <section id="cleanup" class="cleanup" hidden aria-label="Move reviewed exclusions to Trash">
+          <div class="cleanuptext">
+            <strong id="cleaned"></strong>
+            <div id="trashInfo"></div>
+            <div id="saveStatus" class="cleanupstatus" role="status" hidden></div>
+            <button id="retrySave" hidden>Retry save</button>
+            <div id="trashStatus" class="cleanupstatus" role="status" hidden></div>
+            <div id="recoveryWarning" class="cleanupstatus warning" role="status" hidden></div>
+          </div>
+          <button id="trash" class="send-away">Send away</button>
+        </section>
+      </div>
     </main>
   </div>
   <div id="overlay" class="overlay" hidden role="dialog" aria-modal="true" aria-label="Photo comparison">
@@ -166,37 +198,43 @@
       if (text !== undefined) el.textContent = text;
       return el;
     };
-    const {runId, albums} = window.REVIEW_DATA || {};
-    if (!runId || !Array.isArray(albums) || !albums.length || !albums.some(a => a.items.length)) {
+    let data = window.REVIEW_DATA || {};
+    let {runId, albums} = data;
+    const trashEnabled = data.trashEnabled === true && ['http:', 'https:'].includes(location.protocol);
+    if (!runId || !Array.isArray(albums) || (!trashEnabled && !albums.some(a => a.items.length))) {
       $('stage').append(E('div', 'empty', 'No photos to review. Generate this page with a nonempty inventory.'));
       $('next').disabled = $('prev').disabled = $('export').disabled = true;
       return;
     }
-    const items = albums.flatMap(a => a.items);
-    const byId = new Map(items.map(x => [x.id, x]));
+    let items = albums.flatMap(a => a.items);
+    let byId = new Map(items.map(x => [x.id, x]));
     const ranking = {keep: 0, quality: 1, similar: 2, choice: 3, pending: 4};
     const categoryName = {keep: 'Highlights', quality: 'Quality', similar: 'Similar frames', choice: 'Curatorial choice', pending: 'Pending'};
     const candidate = x => ['choice', 'similar', 'quality'].includes(x.category);
     const omittable = x => x.category === 'keep' || x.category === 'pending';
     const reviewable = x => candidate(x) || x.category === 'pending';
-    const defaultState = {reviewed: [], keep: [], omit: [], album: albums[0].id};
-    const storageKey = 'photo-curator:' + runId;
+    const defaultState = {reviewed: [], keep: [], omit: [], album: albums[0]?.id, ...data.feedback};
+    let storageKey = 'photo-curator:' + runId;
     let stored = defaultState, storageOK = true;
     try {
-      stored = {...defaultState, ...JSON.parse(localStorage.getItem(storageKey) || '{}')};
+      const local = JSON.parse(localStorage.getItem(storageKey) || '{}');
+      stored = trashEnabled ? {...defaultState, album: local.album} : {...defaultState, ...local};
     } catch (_) {
       storageOK = false;
     }
     const loadIds = (list, allowed) => new Set((Array.isArray(list) ? list : []).filter(id => byId.has(id) && allowed(byId.get(id))));
-    const reviewed = loadIds(stored.reviewed, reviewable);
-    const keep = loadIds(stored.keep, candidate);
-    const omit = loadIds(stored.omit, omittable);
+    let reviewed = loadIds(stored.reviewed, reviewable);
+    let keep = loadIds(stored.keep, candidate);
+    let omit = loadIds(stored.omit, omittable);
     let album = albums.find(a => a.id === stored.album) || albums[0];
-    let mode = 'all', groups = [], pos = 0, lastFocus = null;
+    let mode = 'all', groups = [], pos = 0, lastFocus = null, busy = false, halted = false;
+    let saving = false, saveFailed = false, pendingSave = null, saveQueue = Promise.resolve();
 
     function persist() {
       try {
-        localStorage.setItem(storageKey, JSON.stringify({reviewed: [...reviewed], keep: [...keep], omit: [...omit], album: album.id}));
+        const state = {album: album?.id};
+        if (!trashEnabled) Object.assign(state, {reviewed: [...reviewed], keep: [...keep], omit: [...omit]});
+        localStorage.setItem(storageKey, JSON.stringify(state));
       } catch (_) {
         storageOK = false;
       }
@@ -206,14 +244,14 @@
     // number of visible tiles, even when one anchor has a very long burst.
     function groupsFor(album, mode) {
       const scenes = new Map();
-      for (const x of album.items) {
+      for (const x of album?.items || []) {
         if (mode === 'all' ? !reviewable(x) : x.category !== mode) continue;
         const key = JSON.stringify([x.group, x.category === 'pending' ? 'pending' : mode === 'keep' ? 'keep' : 'candidate']);
         if (!scenes.has(key)) scenes.set(key, {scene: x.group || 'Untitled group', items: []});
         scenes.get(key).items.push(x);
       }
       const groups = [];
-      const keptIds = new Set(album.items.filter(x => x.category === 'keep').map(x => x.id));
+      const keptIds = new Set((album?.items || []).filter(x => x.category === 'keep').map(x => x.id));
       const refFor = x => keptIds.has(x.reference) ? byId.get(x.reference) : null;
       const score = list => list.reduce((n, x) => Math.max(n, ranking[x.category]), 0);
       for (const scene of scenes.values()) {
@@ -255,7 +293,7 @@
     const proposedKeep = x => keep.has(x.id) || (omittable(x) && !omit.has(x.id));
     const members = x => Array.isArray(x.files) ? x.files : [];
     function countReviewable(album) { return album.items.filter(reviewable).length; }
-    function remaining(album) { return album.items.filter(x => reviewable(x) && !reviewed.has(x.id)).length; }
+    function remaining(album) { return (album?.items || []).filter(x => reviewable(x) && !reviewed.has(x.id)).length; }
 
     function renderAlbums() {
       const list = $('albumList'), query = $('search').value.trim().toLocaleLowerCase();
@@ -263,23 +301,147 @@
       for (const a of albums) {
         if (!a.name.toLocaleLowerCase().includes(query)) continue;
         const left = remaining(a);
-        const button = E('button', 'album' + (a.id === album.id ? ' active' : '') + (left ? '' : ' done'));
+        const button = E('button', 'album' + (a.id === album?.id ? ' active' : '') + (left ? '' : ' done'));
         button.append(E('span', '', a.name), E('small', '', left ? left + ' left' : '✓'));
         button.title = a.name + ' · ' + countReviewable(a) + ' decisions';
-        button.onclick = () => { album = a; persist(); start(); };
+        button.onclick = () => { if (!busy) { album = a; persist(); start(); } };
         list.append(button);
       }
     }
 
     function info() {
-      $('title').textContent = album.name;
+      const photos = album?.items || [];
+      $('title').textContent = album?.name || 'Review';
       $('summary').replaceChildren(
-        E('span', '', album.items.filter(proposedKeep).length + ' proposed highlights'),
-        E('span', '', album.items.filter(x => keep.has(x.id)).length + ' rescued'),
-        E('span', '', album.items.filter(x => omit.has(x.id)).length + ' omitted'),
+        E('span', '', photos.filter(proposedKeep).length + ' proposed highlights'),
+        E('span', '', photos.filter(x => keep.has(x.id)).length + ' rescued'),
+        E('span', '', photos.filter(x => omit.has(x.id)).length + ' omitted'),
         E('span', '', remaining(album) + ' decisions left')
       );
+      $('global').replaceChildren(E('strong', '', items.length + ' photos'), E('span', '', albums.length + ' albums · local review'));
+      refreshCleanup();
       if (!storageOK) $('summary').append(E('span', '', 'Browser cannot save progress; export feedback before closing.'));
+    }
+
+    const eligible = () => items.filter(x => candidate(x) ? reviewed.has(x.id) && !keep.has(x.id) : omit.has(x.id));
+    const allReviewed = () => !items.some(x => reviewable(x) && !reviewed.has(x.id));
+    function formatBytes(n) {
+      if (n < 1000) return n + ' B';
+      const unit = n < 1e6 ? ['KB', 1e3] : n < 1e9 ? ['MB', 1e6] : n < 1e12 ? ['GB', 1e9] : ['TB', 1e12];
+      return (n / unit[1]).toFixed(2) + ' ' + unit[0];
+    }
+    function refreshCleanup() {
+      if (!trashEnabled) return;
+      const ready = eligible(), bytes = ready.reduce((sum, x) => sum + x.size, 0);
+      const files = ready.reduce((sum, x) => sum + (members(x).length || 1), 0);
+      const stats = data.stats || {};
+      $('cleanup').hidden = false;
+      $('cleaned').textContent = stats.trashedFiles ? '✓ ' + stats.trashedItems + ' sent away · ' + stats.trashedFiles + ' files · ' + formatBytes(stats.trashedBytes) + ' moved to Trash' : '';
+      $('cleaned').title = stats.trashedFiles ? stats.trashedBytes.toLocaleString() + ' bytes moved to Trash' : '';
+      $('trashInfo').textContent = (ready.length ? files + ' files · ' + bytes.toLocaleString() + ' bytes. ' : '') + 'System Trash · Space reclaimed after emptying.';
+      $('trash').textContent = busy ? 'Moving to Trash…' : ready.length ? 'Send ' + ready.length + ' away · ' + formatBytes(bytes) : 'Nothing to send';
+      $('trash').disabled = busy || halted || !ready.length;
+      refreshSaveStatus();
+      $('recoveryWarning').textContent = data.warning || '';
+      $('recoveryWarning').hidden = !data.warning;
+    }
+    function refreshSaveStatus() {
+      const status = $('saveStatus');
+      status.textContent = saving ? 'Saving review…' : saveFailed ? 'Review not saved. Retry before closing.' : '';
+      status.hidden = !status.textContent;
+      status.classList.toggle('warning', saveFailed && !saving);
+      $('retrySave').hidden = !saveFailed || saving;
+      $('retrySave').disabled = busy;
+    }
+    function saveFeedback() {
+      if (!trashEnabled) { persist(); return saveQueue; }
+      // Coalesce rapid decisions into the most recent snapshot; only one
+      // feedback request may be in flight, and Trash waits for the queue.
+      pendingSave = {snapshot: feedback(), token: data.csrfToken};
+      persist();
+      if (saving) return saveQueue;
+      saving = true;
+      refreshSaveStatus();
+      saveQueue = (async () => {
+        while (pendingSave) {
+          const {snapshot, token} = pendingSave;
+          pendingSave = null;
+          try {
+            const response = await fetch('/feedback', {
+              method: 'POST', headers: {'Content-Type': 'application/json', 'X-Photo-Curator-Token': token},
+              body: JSON.stringify(snapshot),
+            });
+            if (!response.ok) throw new Error('Review save failed');
+            saveFailed = false;
+          } catch (_) {
+            saveFailed = true;
+          }
+        }
+        saving = false;
+        persist();
+        refreshSaveStatus();
+      })();
+      return saveQueue;
+    }
+    function trashStatus(message, warning = false) {
+      $('trashStatus').hidden = !message;
+      $('trashStatus').textContent = message;
+      $('trashStatus').classList.toggle('warning', warning);
+    }
+    function lockReview(locked) {
+      busy = locked;
+      for (const id of ['mode', 'jump', 'search', 'export']) $(id).disabled = locked;
+      $('albumList').inert = $('stage').inert = locked;
+      nav();
+      refreshCleanup();
+    }
+    function replaceData(next, feedback) {
+      const oldKey = storageKey, albumId = album?.id;
+      data = next; runId = next.runId; albums = next.albums;
+      items = albums.flatMap(a => a.items);
+      byId = new Map(items.map(x => [x.id, x]));
+      reviewed = loadIds(feedback.reviewed, reviewable);
+      keep = loadIds(feedback.keep, candidate);
+      omit = loadIds(feedback.omit, omittable);
+      storageKey = 'photo-curator:' + runId;
+      album = albums.find(a => a.id === albumId) || albums.find(a => remaining(a)) || albums[0];
+      if (oldKey !== storageKey) {
+        try { localStorage.removeItem(oldKey); } catch (_) { storageOK = false; }
+      }
+      persist();
+    }
+    async function sendAway() {
+      if (!trashEnabled || busy || halted) return;
+      const ids = eligible().map(x => x.id);
+      if (!ids.length) return;
+      lockReview(true);
+      trashStatus('');
+      $('cleanup').classList.remove('sent');
+      try {
+        await saveQueue;
+        if (saveFailed) await saveFeedback();
+        if (saveFailed) {
+          trashStatus('Not moved: review could not be saved. Retry or reload.', true);
+          return;
+        }
+        const response = await fetch('/trash', {
+          method: 'POST', headers: {'Content-Type': 'application/json', 'X-Photo-Curator-Token': data.csrfToken},
+          body: JSON.stringify({...feedback(), ids}),
+        });
+        const reply = await response.json();
+        if (!response.ok) throw new Error(reply.error || 'Trash request failed');
+        if (!reply.data?.runId || !Array.isArray(reply.data.albums) || !reply.feedback || !reply.result) throw new Error('Unexpected server response');
+        replaceData(reply.data, reply.feedback);
+        const result = reply.result, failed = result.failed || [];
+        trashStatus(failed.length ? 'Could not move: ' + failed.join('; ') : result.trashedFiles ? '' : 'Nothing moved.', failed.length > 0);
+        if (result.trashedFiles) $('cleanup').classList.add('sent');
+        start();
+      } catch (error) {
+        halted = true;
+        trashStatus('Cleanup stopped. ' + error.message + '. Reload to check the current state.', true);
+      } finally {
+        lockReview(false);
+      }
     }
 
     // Only local artifacts or file URIs are displayed. A broken or missing
@@ -352,6 +514,7 @@
     }
 
     function markTile(x, tile, button) {
+      if (busy) return;
       const excluding = omittable(x), set = excluding ? omit : keep;
       if (set.has(x.id)) set.delete(x.id); else set.add(x.id);
       const selected = set.has(x.id);
@@ -359,7 +522,7 @@
       button.classList.toggle('selected', selected);
       button.textContent = selected ? '✓' : excluding ? '−' : '+';
       button.setAttribute('aria-pressed', String(selected));
-      persist();
+      saveFeedback();
       info();
     }
     function tile(x, {ref, number, refnumber, reason, canMark = false, mixed = false} = {}) {
@@ -418,8 +581,8 @@
       const viewing = Math.min(pos + 1, n);
       $('count').textContent = mode === 'keep' ? viewing + ' / ' + n + ' groups' : viewing + ' / ' + n + ' groups · ' + num + ' reviewed';
       $('bar').style.width = (n ? (mode === 'keep' ? viewing : num) / n * 100 : 100) + '%';
-      $('prev').disabled = pos === 0;
-      $('next').disabled = !group;
+      $('prev').disabled = busy || pos === 0;
+      $('next').disabled = busy || !group;
       const last = pos === n - 1;
       $('next').textContent = !group ? 'Done ✓' : mode === 'keep' ? (last ? 'Finish view ✓' : 'Next group →') :
         last ? (groups.slice(0, pos).some(g => !done(g)) ? 'Accept & review rest →' : 'Accept & finish ✓') : 'Accept & next →';
@@ -428,11 +591,16 @@
 
     function render() {
       const stage = $('stage'), group = groups[pos];
+      $('cleanupHome').append($('cleanup'));
       stage.replaceChildren();
       if (!group) {
-        const box = E('div', 'empty');
-        box.append(E('strong', '', groups.length ? 'View complete' : 'Nothing in this view'));
-        box.append(E('span', '', 'Originals are unchanged. Choose another album or export feedback.'));
+        const complete = trashEnabled && allReviewed();
+        const box = E('div', 'empty' + (complete ? ' complete' : ''));
+        box.append(E('strong', '', complete ? 'Your review is complete' : groups.length ? 'View complete' : 'Nothing in this view'));
+        if (complete) {
+          box.append(E('span', '', eligible().length ? 'Ready to make room for your favorites.' : 'Your highlights are ready.'));
+          box.append($('cleanup'));
+        } else box.append(E('span', '', trashEnabled ? 'Choose another album to keep reviewing.' : 'Originals are unchanged. Choose another album or export feedback.'));
         stage.append(box);
         nav();
         return;
@@ -493,12 +661,13 @@
       render();
     }
     function step(direction) {
+      if (busy) return;
       if (direction > 0) {
         const group = groups[pos];
         if (!group) return;
         if (mode !== 'keep') {
           group.items.forEach(x => reviewed.add(x.id));
-          persist();
+          saveFeedback();
         }
         pos++;
         // A jump to the last card does not silently finish a partially reviewed album.
@@ -512,11 +681,13 @@
       render();
     }
     $('search').oninput = renderAlbums;
-    $('mode').onchange = start;
-    $('jump').onchange = e => { if (e.target.value !== '') { pos = Number(e.target.value); render(); } };
+    $('mode').onchange = () => { if (!busy) start(); };
+    $('jump').onchange = e => { if (!busy && e.target.value !== '') { pos = Number(e.target.value); render(); } };
     $('prev').onclick = () => step(-1);
     $('next').onclick = () => step(1);
     $('close').onclick = closeOverlay;
+    $('trash').onclick = sendAway;
+    $('retrySave').onclick = () => { if (!busy) saveFeedback(); };
     document.addEventListener('keydown', e => {
       if (e.key === 'Escape' && !$('overlay').hidden) { closeOverlay(); return; }
       const tag = document.activeElement?.tagName || '';
@@ -525,19 +696,26 @@
       else if (e.key === 'ArrowLeft') { e.preventDefault(); step(-1); }
     });
 
-    $('export').onclick = () => {
-      const feedback = {runId, reviewed: items.filter(x => reviewed.has(x.id)).map(x => x.id),
+    function feedback() {
+      return {runId, reviewed: items.filter(x => reviewed.has(x.id)).map(x => x.id),
         keep: items.filter(x => keep.has(x.id)).map(x => x.id), omit: items.filter(x => omit.has(x.id)).map(x => x.id)};
-      const blob = new Blob([JSON.stringify(feedback, null, 2)], {type: 'application/json'});
+    }
+    $('export').onclick = () => {
+      const blob = new Blob([JSON.stringify(feedback(), null, 2)], {type: 'application/json'});
       const link = E('a');
       link.href = URL.createObjectURL(blob);
       link.download = 'review-feedback.json';
       link.click();
       setTimeout(() => URL.revokeObjectURL(link.href), 1000);
     };
-    $('global').append(E('strong', '', items.length + ' photos'), E('span', '', albums.length + ' albums · local review'));
     persist();
     start();
+    window.addEventListener('beforeunload', event => {
+      if (trashEnabled && (saving || saveFailed || busy)) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
+    });
   })();
   </script>
 </body>
